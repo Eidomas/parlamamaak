@@ -65,6 +65,74 @@
   #toast { position: fixed; top: 20px; left: 50%; transform: translate(-50%, -120px); background: #06d6a0; color: #062; padding: 14px 24px; border-radius: 30px; font-weight: 700; transition: transform .5s cubic-bezier(.2,1.2,.3,1); z-index: 10; max-width: 90%; }
   #toast.show { transform: translate(-50%, 0); }
   #toast.err { background: #ef476f; color: #fff; }
+
+  /* ===== سجل الطلبات ===== */
+  body.show-requests #main {
+    justify-content: flex-start;
+    overflow-y: auto;
+    padding-top: 20px;
+    padding-bottom: 20px;
+  }
+  body.show-requests #main > h1,
+  body.show-requests #main > .sub,
+  body.show-requests #main > .club,
+  body.show-requests #main > .mic-wrap,
+  body.show-requests #main > #hint,
+  body.show-requests #main > #msg,
+  body.show-requests #main > .row,
+  body.show-requests #main > #send,
+  body.show-requests #main > #myRequests,
+  body.show-requests #main > #toAbout {
+    display: none;
+  }
+  body.show-requests #requestsPanel {
+    display: flex !important;
+    flex-direction: column;
+    width: 100%;
+    max-width: 520px;
+    max-height: calc(100vh - 40px);
+    overflow-y: auto;
+    margin: 0;
+    text-align: right;
+  }
+  .request-card {
+    padding: 13px;
+    margin: 9px 0;
+    border: 1px solid rgba(255,255,255,.18);
+    border-radius: 12px;
+    background: rgba(255,255,255,.08);
+    text-align: right;
+  }
+  .request-card p {
+    margin: 5px 0;
+    line-height: 1.6;
+    overflow-wrap: anywhere;
+  }
+  .request-status {
+    color: #ffd166;
+    font-size: .85rem;
+  }
+  .request-details {
+    display: none;
+    margin-top: 10px;
+    padding-top: 9px;
+    border-top: 1px solid rgba(255,255,255,.18);
+  }
+  .request-details.open { display: block; }
+  .request-action {
+    margin: 8px 0 0 8px;
+    padding: 7px 12px;
+    border: 1px solid rgba(255,209,102,.65);
+    border-radius: 9px;
+    background: transparent;
+    color: #ffd166;
+    font: inherit;
+    cursor: pointer;
+  }
+  #requestsPanel h3 { color: #ffd166; margin-bottom: 8px; }
+  #requestsPanel .link { align-self: center; }
+  #clearRequests { color: #ff9aa9; }
+
 </style>
 </head>
 <body>
@@ -90,6 +158,20 @@
   <input id="phone" placeholder="رقم التليفون" type="tel" inputmode="tel" required>
 </div>
   <button id="send">إرسال</button>
+
+<button id="myRequests" class="link">
+  🔔 طلباتي <span id="requestCount">0</span>
+</button>
+
+<div id="requestsPanel" style="display:none; padding:15px; border-radius:14px; background:rgba(255,255,255,.1); border:1px solid rgba(255,255,255,.2);">
+  <h3>🔔 طلباتي السابقة</h3>
+  <p style="font-size:.85rem; opacity:.75; margin-bottom:8px;">السجل محفوظ على هذا المتصفح فقط.</p>
+  <div id="requestsList"></div>
+  <button id="clearRequests" class="link">🗑️ مسح سجل الطلبات</button>
+  <button id="closeRequests" class="link">رجوع</button>
+</div>
+
+
   <button class="link" id="toAbout">⌄ عن المبادرة</button>
 </section>
 
@@ -97,7 +179,7 @@
   <h2>عن المبادرة</h2>
   <p>"برلمانك معاك" مبادرة من برلمان شباب مركز شباب الجزيرة، هدفها إن صوت كل عضو يوصل.</p>
   <p>لو عندك شكوى أو اقتراح أو استفسار عن أي حاجة في المركز، سجلها بصوتك أو اكتبها، وهتوصل لأعضاء البرلمان مباشرة.</p>
-  <p>الاسم ورقم العضوية اختياريين، وتقدر تبعت من غير ما تعرّف نفسك. واحنا هنتابع كل رسالة.</p>
+  <p>علشان نقدر نتابع شكواك، من فضلك اكتب الاسم ورقم العضوية ورقم التليفون. وسجّل شكواك أو اقتراحك، وأعضاء البرلمان هيتابعوا الرسائل.</p>
   <button class="back" id="toMain">رجوع</button>
 </section>
 
@@ -159,6 +241,108 @@ function stop() {
 }
 mic.onclick = () => listening ? stop() : start();
 
+// ===== سجل الطلبات على نفس الجهاز والمتصفح =====
+const REQUESTS_KEY = 'parlamanak_requests_v1';
+
+function loadRequests() {
+  try {
+    const saved = localStorage.getItem(REQUESTS_KEY);
+    const parsed = saved ? JSON.parse(saved) : [];
+    return Array.isArray(parsed) ? parsed : [];
+  } catch (e) {
+    return [];
+  }
+}
+
+let requests = loadRequests();
+
+function saveRequests() {
+  try {
+    localStorage.setItem(REQUESTS_KEY, JSON.stringify(requests));
+    return true;
+  } catch (e) {
+    say('تعذر حفظ السجل على هذا المتصفح. مساحة التخزين قد تكون غير متاحة.', true);
+    return false;
+  }
+}
+
+function updateRequestCount() {
+  $('requestCount').textContent = requests.length;
+}
+
+function makeText(tag, className, value) {
+  const element = document.createElement(tag);
+  if (className) element.className = className;
+  element.textContent = value == null ? '' : String(value);
+  return element;
+}
+
+function renderRequests() {
+  const list = $('requestsList');
+  list.replaceChildren();
+
+  if (!requests.length) {
+    list.appendChild(makeText('p', '', 'مفيش طلبات محفوظة لحد دلوقتي.'));
+    updateRequestCount();
+    return;
+  }
+
+  requests.slice().reverse().forEach((request, index) => {
+    const card = makeText('div', 'request-card', '');
+    const number = requests.length - index;
+    card.appendChild(makeText('p', '', 'طلب رقم ' + number));
+    card.appendChild(makeText('p', '', 'التاريخ: ' + (request.date || 'غير معروف')));
+    card.appendChild(makeText('p', 'request-status', 'الحالة: ' + (request.status || 'محاولة إرسال')));
+
+    const details = makeText('div', 'request-details', '');
+    details.appendChild(makeText('p', '', 'الاسم: ' + (request.name || '—')));
+    details.appendChild(makeText('p', '', 'رقم العضوية: ' + (request.member || '—')));
+    details.appendChild(makeText('p', '', 'رقم التليفون: ' + (request.phone || '—')));
+    details.appendChild(makeText('p', '', 'نص الشكوى: ' + (request.message || '—')));
+
+    const toggle = makeText('button', 'request-action', 'عرض التفاصيل');
+    toggle.type = 'button';
+    toggle.addEventListener('click', () => {
+      const isOpen = details.classList.toggle('open');
+      toggle.textContent = isOpen ? 'إخفاء التفاصيل' : 'عرض التفاصيل';
+    });
+
+    card.appendChild(toggle);
+    card.appendChild(details);
+    list.appendChild(card);
+  });
+
+  updateRequestCount();
+}
+
+function openRequests() {
+  renderRequests();
+  document.body.classList.add('show-requests');
+}
+
+function closeRequests() {
+  document.body.classList.remove('show-requests');
+}
+
+$('myRequests').addEventListener('click', openRequests);
+$('closeRequests').addEventListener('click', closeRequests);
+
+$('clearRequests').addEventListener('click', () => {
+  if (!requests.length) {
+    say('سجل الطلبات فارغ بالفعل');
+    return;
+  }
+  if (!confirm('متأكد إنك عايز تمسح كل الطلبات المحفوظة على الجهاز ده؟')) return;
+
+  requests = [];
+  if (saveRequests()) {
+    renderRequests();
+    say('تم مسح سجل الطلبات من هذا المتصفح');
+  }
+});
+
+updateRequestCount();
+
 // ===== الإرسال =====
 $('send').onclick = async () => {
   const text = msg.value.trim();
@@ -166,33 +350,67 @@ $('send').onclick = async () => {
   const member = $('num').value.trim();
   const phone = $('phone').value.trim();
 
-if (!name || !member || !phone) {
-  return say('من فضلك اكتب الاسم ورقم العضوية ورقم التليفون', true);
-}
+  if (!name || !member || !phone) {
+    return say('من فضلك اكتب الاسم ورقم العضوية ورقم التليفون', true);
+  }
   if (!text) return say('اكتب أو سجّل شكواك الأول', true);
   if (ENDPOINT.startsWith('PUT_')) return say('لسه محتاج تحط رابط الإرسال في الكود', true);
 
   const btn = $('send');
-  btn.disabled = true; btn.textContent = 'جاري الإرسال...';
+  btn.disabled = true;
+  btn.textContent = 'جاري الإرسال...';
+
+  const requestRecord = {
+    id: Date.now(),
+    date: new Date().toLocaleString('ar-EG'),
+    message: text,
+    name: name,
+    member: member,
+    phone: phone,
+    status: 'جاري محاولة الإرسال'
+  };
+
+  // نسجل المحاولة أولاً حتى لا تضيع من سجل المستخدم.
+  requests.push(requestRecord);
+  const savedBeforeSend = saveRequests();
+  updateRequestCount();
+
   try {
     await fetch(ENDPOINT, {
       method: 'POST',
       mode: 'no-cors',
-      headers: { 'Content-Type': 'text/plain;charset=utf-8' },body: JSON.stringify({
-  message: text,
-  name: name,
-  member: member,
-  phone: phone
-})
+      headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+      body: JSON.stringify({
+        message: text,
+        name: name,
+        member: member,
+        phone: phone
+      })
     });
-    say('وصلت شكواك، شكرًا ليك ✅');msg.value = '';
+
+    requestRecord.status = 'تمت محاولة الإرسال — استلام الخادم غير مؤكد';
+    saveRequests();
+
+    say(
+      savedBeforeSend
+        ? 'تمت محاولة الإرسال وحُفظت في طلباتي على هذا الجهاز ✅'
+        : 'تمت محاولة الإرسال، لكن تعذر حفظ نسخة محلية',
+      !savedBeforeSend
+    );
+
+    msg.value = '';
     $('name').value = '';
     $('num').value = '';
     $('phone').value = '';
   } catch (e) {
-    say('حصلت مشكلة، حاول تاني', true);
+    requestRecord.status = 'تعذر إكمال محاولة الإرسال — راجع الاتصال وحاول مرة أخرى';
+    saveRequests();
+    say('حصلت مشكلة أثناء محاولة الإرسال. راجع اتصال الإنترنت وحاول تاني.', true);
   }
-  btn.disabled = false; btn.textContent = 'إرسال';
+
+  updateRequestCount();
+  btn.disabled = false;
+  btn.textContent = 'إرسال';
 };
 </script>
 </body>
