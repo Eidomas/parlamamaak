@@ -85,9 +85,10 @@
 
   <textarea id="msg" placeholder="أو اكتب شكواك هنا..."></textarea>
   <div class="row">
-    <input id="name" placeholder="الاسم (اختياري)">
-    <input id="num" placeholder="رقم العضوية (اختياري)" inputmode="numeric">
-  </div>
+  <input id="name" placeholder="الاسم" required>
+  <input id="num" placeholder="رقم العضوية" inputmode="numeric" required>
+  <input id="phone" placeholder="رقم التليفون" type="tel" inputmode="tel" required>
+</div>
   <button id="send">إرسال</button>
   <button class="link" id="toAbout">⌄ عن المبادرة</button>
 </section>
@@ -161,6 +162,13 @@ mic.onclick = () => listening ? stop() : start();
 // ===== الإرسال =====
 $('send').onclick = async () => {
   const text = msg.value.trim();
+  const name = $('name').value.trim();
+  const member = $('num').value.trim();
+  const phone = $('phone').value.trim();
+
+if (!name || !member || !phone) {
+  return say('من فضلك اكتب الاسم ورقم العضوية ورقم التليفون', true);
+}
   if (!text) return say('اكتب أو سجّل شكواك الأول', true);
   if (ENDPOINT.startsWith('PUT_')) return say('لسه محتاج تحط رابط الإرسال في الكود', true);
 
@@ -170,11 +178,17 @@ $('send').onclick = async () => {
     await fetch(ENDPOINT, {
       method: 'POST',
       mode: 'no-cors',
-      headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-      body: JSON.stringify({ message: text, name: $('name').value.trim(), member: $('num').value.trim() })
+      headers: { 'Content-Type': 'text/plain;charset=utf-8' },body: JSON.stringify({
+  message: text,
+  name: name,
+  member: member,
+  phone: phone
+})
     });
-    say('وصلت شكواك، شكرًا ليك ✅');
-    msg.value = ''; $('name').value = ''; $('num').value = '';
+    say('وصلت شكواك، شكرًا ليك ✅');msg.value = '';
+    $('name').value = '';
+    $('num').value = '';
+    $('phone').value = '';
   } catch (e) {
     say('حصلت مشكلة، حاول تاني', true);
   }
