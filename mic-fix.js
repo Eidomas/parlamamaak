@@ -18,6 +18,7 @@
   let active = false;
   let baseText = '';
   let finalText = '';
+  let delayTimer = null;
   let bootTimer = null;
 
   try {
@@ -39,6 +40,13 @@
     return x + ' ' + y;
   }
 
+  function clearAllTimers() {
+    clearTimeout(delayTimer);
+    clearTimeout(bootTimer);
+    delayTimer = null;
+    bootTimer = null;
+  }
+
   function setUI(listening, text) {
     mic.classList.toggle('listening', listening);
     document.body.classList.toggle('is-listening', listening);
@@ -51,12 +59,12 @@
     inst.onresult = null;
     inst.onerror = null;
     inst.onend = null;
+    try { inst.stop(); } catch (e) {}
     try { inst.abort(); } catch (e) {}
   }
 
   function stopRecording(messageOverride) {
-    clearTimeout(bootTimer);
-    bootTimer = null;
+    clearAllTimers();
     active = false;
     saveDraft();
 
@@ -85,6 +93,7 @@
     r.onstart = () => {
       if (!active || rec !== r) return;
       clearTimeout(bootTimer);
+      bootTimer = null;
       setUI(true);
     };
 
@@ -134,7 +143,6 @@
       stopRecording();
     };
 
-    // لو محرك الصوت مقفلش ومرجعش onstart بعد شوية، نرجع الزر لوضعه الطبيعي
     bootTimer = setTimeout(() => {
       if (!active || rec !== r) return;
       stopRecording(
@@ -157,7 +165,7 @@
       return;
     }
 
-    if (active || bootTimer) {
+    if (active || delayTimer || bootTimer) {
       stopRecording();
       return;
     }
@@ -165,7 +173,8 @@
     active = true;
     setUI(false, 'جاري تشغيل المايك...');
 
-    bootTimer = setTimeout(() => {
+    delayTimer = setTimeout(() => {
+      delayTimer = null;
       openEngine();
     }, isIOS ? 500 : 120);
   };
