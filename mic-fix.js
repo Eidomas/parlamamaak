@@ -1,8 +1,9 @@
 (() => {
-  // ===== المايك: تحويل الصوت لكلام =====
   const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
   const noMic = !SR || /FBAN|FBAV|Instagram|; wv\)/.test(navigator.userAgent);
-  const NO_MIC = 'المايك مش شغال هنا، افتح اللينك في Chrome أو Safari';
+  const NO_MIC = 'المايك مش شغال هنا، افتح اللينك في Chrome أو Safari أو استخدم مايك الكيبورد';
+  const DRAFT_KEY = 'parlamanak_draft_v1';
+
   const MIC_ERRORS = {
     'not-allowed': 'اسمح للموقع باستخدام المايك من إعدادات المتصفح',
     'service-not-allowed': 'خدمة الصوت مقفولة. على الآيفون فعّل الإملاء (Dictation) واستخدم Safari',
@@ -14,16 +15,26 @@
   let rec = null;
   let isListening = false;
   let baseText = '';
-  let finalSoFar = '';
-  let timer = null;
+  let finalParts = '';
+  let startTimer = null;
 
-  function micUI(on, text) {
-    mic.classList.toggle('listening', on);
-    document.body.classList.toggle('is-listening', on);
-    hint.textContent = text || (on ? 'بسمعك... اتكلم (اضغط للوقوف)' : noMic ? NO_MIC : 'اضغط وابدأ تكلم');
+  // استرجاع المسودة لو حصل خروج أو تحديث مفاجئ
+  try {
+    const savedDraft = localStorage.getItem(DRAFT_KEY);
+    if (savedDraft && !msg.value.trim()) {
+      msg.value = savedDraft;
+    }
+  } catch (e) {}
+
+  function saveDraft() {
+    try {
+      localStorage.setItem(DRAFT_KEY, msg.value);
+    } catch (e) {}
   }
 
-  function joinParts(a, b) {
+  msg.addEventListener('input', saveDraft);
+
+  function joinText(a, b) {
     const x = (a || '').trim();
     const y = (b || '').trim();
     if (!x) return y;
@@ -31,23 +42,29 @@
     return x + ' ' + y;
   }
 
-  function cleanup() {
-    clearTimeout(timer);
-    timer = null;
+  function micUI(on, text) {
+    mic.classList.toggle('listening', on);
+    document.body.classList.toggle('is-listening', on);
+    hint.textContent = text || (on ? 'بسمعك... اضغط تاني لما تخلص الجملة' : noMic ? NO_MIC : 'اضغط وابدأ تكلم');
+  }
+
+  function cleanup(keepMessage = true) {
+    clearTimeout(startTimer);
+    startTimer = null;
     isListening = false;
     micUI(false);
+
+    if (keepMessage) {
+      saveDraft();
+    }
 
     if (rec) {
       rec.onstart = null;
       rec.onresult = null;
       rec.onerror = null;
       rec.onend = null;
-      try {
-        rec.stop();
-      } catch (e) {}
-      try {
-        rec.abort();
-      } catch (e) {}
+      try { rec.stop(); } catch (e) {}
+      try { rec.abort(); } catch (e) {}
       rec = null;
     }
   }
@@ -58,10 +75,10 @@
       return;
     }
 
-    cleanup();
+    cleanup(true);
 
     baseText = msg.value.trim();
-    finalSoFar = '';
+    finalParts = '';
     isListening = true;
     micUI(false, 'جاري تشغيل المايك...');
 
@@ -73,98 +90,94 @@
 
     r.onstart = () => {
       if (rec !== r || !isListening) return;
-      clearTimeout(timer);
+      clearTimeout(startTimer);
       micUI(true);
     };
 
     r.onresult = e => {
       if (rec !== r || !isListening) return;
+
       let interim = '';
       let finals = '';
 
       for (let i = e.resultIndex; i < e.results.length; i++) {
         const res = e.results[i];
-        const txt = res && res[0] ? res[0].transcript : '';
-        if (!txt) continue;
+        const t = res && res[0] ? res[0].transcript : '';
+        if (!t) continue;
         if (res.isFinal) {
-          finals += ' ' + txt;
+          finals += ' ' + t;
         } else {
-          interim += ' ' + txt;
+          interim += ' ' + t;
         }
       }
 
       if (finals.trim()) {
-        finalSoFar = joinParts(finalSoFar, finals);
+        finalParts = joinText(finalParts, finals);
       }
 
-      const combined = joinParts(baseText, joinParts(finalSoFar, interim));
-      if (combined) {
-        msg.value = combined;
+      const nextText = joinText(baseText, joinText(finalParts, interim));
+      if (nextText) {
+        msg.value = nextText;
+        saveDraft();
       }
     };
 
     r.onerror = e => {
       if (rec !== r) return;
-      if (e.error === 'no-speech') {
-        cleanup();
-        hint.textContent = 'مسمعتش صوت، اضغط المايك تاني';
+      if (e.error === 'no-speech' || e.error === 'aborted') {
+        cleanup(true);
         return;
       }
-      if (e.error === 'aborted') {
-        cleanup();
-        return;
-      }
-      cleanup();
-      say(MIC_ERRORS[e.error] || 'المايك وقف، جرّب تاني', true);
+      cleanup(true);
+      say(MIC_ERRORS[e.error] || 'المايك وقف، اضغط تاني للتكملة', true);
     };
 
     r.onend = () => {
       if (rec !== r) return;
-      // ثبّت آخر نص ظاهر في المربع
-      const currentVal = msg.value.trim();
-      if (currentVal) {
-        msg.value = currentVal;
-      }
-      cleanup();
+      saveDraft();
+      cleanup(true);
     };
 
-    timer = setTimeout(() => {
+    startTimer = setTimeout(() => {
       if (rec !== r) return;
-      // لو في كلام اتكتب بالفعل ننهي الجلسة بهدوء ونحتفظ بالكلام
-      if (msg.value.trim() !== baseText) {
-        cleanup();
-        return;
-      }
-      cleanup();
-      say('المايك مش بيستجيب. ' + NO_MIC, true);
-    }, 15000);
+      cleanup(true);
+      say('المايك لم يستجب. جرّب الضغط مرة أخرى أو استخدم مايك الكيبورد', true);
+    }, 12000);
 
     try {
       r.start();
     } catch (e) {
-      cleanup();
+      cleanup(true);
       say('المايك مشغول، اضغط تاني', true);
     }
   }
 
   mic.onclick = () => {
     if (isListening) {
-      cleanup();
+      cleanup(true);
     } else {
       startMic();
     }
   };
 
   document.addEventListener('visibilitychange', () => {
-    if (document.hidden && isListening) cleanup();
+    if (document.hidden) cleanup(true);
   });
 
-  micUI(false);
-
+  // مسح المسودة بعد نجاح الإرسال
   const sendBtn = $('send');
   if (sendBtn) {
-    sendBtn.addEventListener('click', () => cleanup(), true);
+    sendBtn.addEventListener('click', () => {
+      cleanup(true);
+      setTimeout(() => {
+        if (!msg.value.trim()) {
+          try { localStorage.removeItem(DRAFT_KEY); } catch (e) {}
+        }
+      }, 600);
+    }, true);
   }
+
+  micUI(false);
 
   document.head.appendChild(Object.assign(document.createElement('style'), {
     textContent: `
