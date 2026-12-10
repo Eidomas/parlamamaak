@@ -16,6 +16,7 @@
 
   let rec = null;
   let active = false;
+  let started = false;
   let baseText = '';
   let finalText = '';
   let delayTimer = null;
@@ -66,6 +67,7 @@
   function stopRecording(messageOverride) {
     clearAllTimers();
     active = false;
+    started = false;
     saveDraft();
 
     const old = rec;
@@ -80,6 +82,7 @@
 
     killInstance(rec);
     rec = null;
+    started = false;
 
     baseText = msg.value.trim();
     finalText = '';
@@ -92,6 +95,7 @@
 
     r.onstart = () => {
       if (!active || rec !== r) return;
+      started = true;
       clearTimeout(bootTimer);
       bootTimer = null;
       setUI(true);
@@ -144,13 +148,13 @@
     };
 
     bootTimer = setTimeout(() => {
-      if (!active || rec !== r) return;
+      if (!active || rec !== r || started) return;
       stopRecording(
         isIOS
-          ? 'المايك على الآيفون محتاج ضغطة كمان أو استخدم مايك الكيبورد'
+          ? 'المايك على الآيفون قفل أو محتاج ضغطة كمان (أو مايك الكيبورد)'
           : 'المايك لم يبدأ، جرّب الضغط مرة أخرى'
       );
-    }, 3500);
+    }, 2000);
 
     try {
       r.start();
@@ -171,6 +175,7 @@
     }
 
     active = true;
+    started = false;
     setUI(false, 'جاري تشغيل المايك...');
 
     delayTimer = setTimeout(() => {
