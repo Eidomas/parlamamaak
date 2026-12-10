@@ -1,6 +1,7 @@
 (() => {
   // ===== المايك: تحويل الصوت لكلام =====
   const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  const isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent);
   const noMic = !SR || /FBAN|FBAV|Instagram|; wv\)/.test(navigator.userAgent);
   const NO_MIC = 'المايك مش شغال هنا، افتح اللينك في Chrome أو Safari';
   const MIC_ERRORS = {
@@ -16,6 +17,7 @@
   let silent = 0;
   let timer = null;
   let restartTimer = null;
+  let committedText = '';
 
   function clearTimers() {
     clearTimeout(timer);
@@ -28,6 +30,14 @@
     mic.classList.toggle('listening', on);
     document.body.classList.toggle('is-listening', on);
     hint.textContent = text || (on ? 'بسمعك... اتكلم' : noMic ? NO_MIC : 'اضغط وابدأ تكلم');
+  }
+
+  function joinText(a, b) {
+    const left = (a || '').trim();
+    const right = (b || '').trim();
+    if (!left) return right;
+    if (!right) return left;
+    return left + ' ' + right;
   }
 
   function destroyRec(instance) {
@@ -61,7 +71,7 @@
 
     try {
       current.stop();
-      setTimeout(() => destroyRec(current), 400);
+      setTimeout(() => destroyRec(current), 350);
     } catch (e) {
       destroyRec(current);
     }
@@ -70,7 +80,6 @@
   function listen() {
     if (!wantMic || noMic) return;
 
-    // تأكد إن أي جلسة سابقة اتقفلت تمامًا قبل بدء واحدة جديدة
     if (rec) {
       destroyRec(rec);
       rec = null;
@@ -78,7 +87,8 @@
     clearTimers();
 
     const r = new SR();
-    const base = msg.value.trim();
+    committedText = msg.value.trim();
+    let interimText = '';
     let heard = false;
 
     r.lang = 'ar-EG';
@@ -93,10 +103,26 @@
 
     r.onresult = e => {
       if (rec !== r || !wantMic) return;
-      heard = true;
-      const lastResult = e.results[e.results.length - 1];
-      const transcript = lastResult && lastResult[0] ? lastResult[0].transcript : '';
-      msg.value = (base + ' ' + transcript).trim();
+      let finalChunk = '';
+      let interimChunk = '';
+
+      for (let i = e.resultIndex; i < e.results.length; i++) {
+        const res = e.results[i];
+        const transcript = res && res[0] ? res[0].transcript : '';
+        if (!transcript) continue;
+        heard = true;
+        if (res.isFinal) {
+          finalChunk += ' ' + transcript;
+        } else {
+          interimChunk += ' ' + transcript;
+        }
+      }
+
+      if (finalChunk.trim()) {
+        committedText = joinText(committedText, finalChunk);
+      }
+      interimText = interimChunk.trim();
+      msg.value = joinText(committedText, interimText);
     };
 
     r.onerror = e => {
@@ -113,6 +139,13 @@
       clearTimeout(timer);
       destroyRec(r);
 
+      // ثبّت أي نص أخير في مربع الرسالة
+      if (interimText) {
+        committedText = joinText(committedText, interimText);
+        msg.value = committedText;
+        interimText = '';
+      }
+
       if (!wantMic) {
         micUI(false);
         return;
@@ -120,9 +153,14 @@
 
       silent = heard ? 0 : silent + 1;
       if (silent < 3) {
+        // على iOS ندي مساحة أطول شوية عشان المايك ميتشنجش
+        const delay = isIOS ? 650 : 350;
         restartTimer = setTimeout(() => {
-          if (wantMic && !rec) listen();
-        }, 300);
+          if (wantMic && !rec) {
+            micUI(false, 'جاري استئناف المايك...');
+            listen();
+          }
+        }, delay);
       } else {
         stopMic(true);
         hint.textContent = 'مسمعتش صوت، اضغط المايك تاني';
@@ -131,11 +169,14 @@
 
     rec = r;
 
+    // مهلة أطول شوية قبل اعتباره مش بيستجيب
     timer = setTimeout(() => {
       if (rec !== r) return;
+      // لو سمع كلام بالفعل مننسفش الجلسة فجأة
+      if (heard) return;
       stopMic(true);
       say('المايك مش بيستجيب. ' + NO_MIC, true);
-    }, 10000);
+    }, 15000);
 
     try {
       r.start();
@@ -159,10 +200,9 @@
     silent = 0;
     micUI(false, 'جاري تشغيل المايك...');
 
-    // مهلة قصيرة تسمح للمتصفح بتحرير المايك لو كان مقفول للتو
     restartTimer = setTimeout(() => {
       if (wantMic) listen();
-    }, 120);
+    }, isIOS ? 250 : 120);
   };
 
   document.addEventListener('visibilitychange', () => {
