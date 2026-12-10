@@ -1,7 +1,8 @@
 (() => {
   const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  const isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent);
   const noMic = !SR || /FBAN|FBAV|Instagram|; wv\)/.test(navigator.userAgent);
-  const NO_MIC = 'المايك مش شغال هنا، افتح اللينك في Chrome أو Safari أو استخدم مايك الكيبورد';
+  const NO_MIC = 'المايك مش شغال هنا، افتح اللينك في Chrome أو Safari';
   const DRAFT_KEY = 'parlamanak_draft_v1';
 
   const MIC_ERRORS = {
@@ -14,11 +15,10 @@
 
   let rec = null;
   let isListening = false;
+  let openTimer = null;
   let baseText = '';
   let finalParts = '';
-  let startTimer = null;
 
-  // استرجاع المسودة لو حصل خروج أو تحديث مفاجئ
   try {
     const savedDraft = localStorage.getItem(DRAFT_KEY);
     if (savedDraft && !msg.value.trim()) {
@@ -45,42 +45,40 @@
   function micUI(on, text) {
     mic.classList.toggle('listening', on);
     document.body.classList.toggle('is-listening', on);
-    hint.textContent = text || (on ? 'بسمعك... اضغط تاني لما تخلص الجملة' : noMic ? NO_MIC : 'اضغط وابدأ تكلم');
+    hint.textContent = text || (on ? 'بسمعك... اضغط تاني للوقوف' : noMic ? NO_MIC : 'اضغط وابدأ تكلم');
   }
 
-  function cleanup(keepMessage = true) {
-    clearTimeout(startTimer);
-    startTimer = null;
+  function releaseRec(instance) {
+    if (!instance) return;
+    instance.onstart = null;
+    instance.onresult = null;
+    instance.onerror = null;
+    instance.onend = null;
+    try { instance.stop(); } catch (e) {}
+    try { instance.abort(); } catch (e) {}
+  }
+
+  function stopNow() {
+    clearTimeout(openTimer);
+    openTimer = null;
     isListening = false;
     micUI(false);
+    saveDraft();
 
-    if (keepMessage) {
-      saveDraft();
-    }
-
-    if (rec) {
-      rec.onstart = null;
-      rec.onresult = null;
-      rec.onerror = null;
-      rec.onend = null;
-      try { rec.stop(); } catch (e) {}
-      try { rec.abort(); } catch (e) {}
-      rec = null;
-    }
+    const old = rec;
+    rec = null;
+    releaseRec(old);
   }
 
-  function startMic() {
-    if (noMic) {
-      say(NO_MIC, true);
-      return;
-    }
+  function startSession() {
+    if (!isListening || noMic) return;
 
-    cleanup(true);
+    const old = rec;
+    rec = null;
+    releaseRec(old);
 
     baseText = msg.value.trim();
     finalParts = '';
-    isListening = true;
-    micUI(false, 'جاري تشغيل المايك...');
 
     const r = new SR();
     rec = r;
@@ -90,7 +88,6 @@
 
     r.onstart = () => {
       if (rec !== r || !isListening) return;
-      clearTimeout(startTimer);
       micUI(true);
     };
 
@@ -125,50 +122,54 @@
     r.onerror = e => {
       if (rec !== r) return;
       if (e.error === 'no-speech' || e.error === 'aborted') {
-        cleanup(true);
+        stopNow();
         return;
       }
-      cleanup(true);
-      say(MIC_ERRORS[e.error] || 'المايك وقف، اضغط تاني للتكملة', true);
+      stopNow();
+      say(MIC_ERRORS[e.error] || 'المايك وقف، جرّب تاني', true);
     };
 
     r.onend = () => {
       if (rec !== r) return;
-      saveDraft();
-      cleanup(true);
+      stopNow();
     };
-
-    startTimer = setTimeout(() => {
-      if (rec !== r) return;
-      cleanup(true);
-      say('المايك لم يستجب. جرّب الضغط مرة أخرى أو استخدم مايك الكيبورد', true);
-    }, 12000);
 
     try {
       r.start();
     } catch (e) {
-      cleanup(true);
+      stopNow();
       say('المايك مشغول، اضغط تاني', true);
     }
   }
 
   mic.onclick = () => {
-    if (isListening) {
-      cleanup(true);
-    } else {
-      startMic();
+    if (noMic) {
+      say(NO_MIC, true);
+      return;
     }
+
+    if (isListening || openTimer) {
+      stopNow();
+      return;
+    }
+
+    isListening = true;
+    micUI(false, 'جاري تشغيل المايك...');
+
+    openTimer = setTimeout(() => {
+      openTimer = null;
+      startSession();
+    }, isIOS ? 450 : 150);
   };
 
   document.addEventListener('visibilitychange', () => {
-    if (document.hidden) cleanup(true);
+    if (document.hidden) stopNow();
   });
 
-  // مسح المسودة بعد نجاح الإرسال
   const sendBtn = $('send');
   if (sendBtn) {
     sendBtn.addEventListener('click', () => {
-      cleanup(true);
+      stopNow();
       setTimeout(() => {
         if (!msg.value.trim()) {
           try { localStorage.removeItem(DRAFT_KEY); } catch (e) {}
