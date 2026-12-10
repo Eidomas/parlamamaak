@@ -199,48 +199,6 @@ function say(text, err) {
 $('toAbout').onclick = () => document.body.classList.add('show-about');
 $('toMain').onclick = () => document.body.classList.remove('show-about');
 
-// ===== المايك: تحويل الصوت لكلام =====
-const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
-let rec = null, listening = false, base = '';
-
-if (!SR) {
-  hint.textContent = 'المتصفح ده مش بيدعم المايك، اكتب شكواك';
-} else {
-  rec = new SR();
-  rec.lang = 'ar-EG';
-  rec.continuous = true;
-  rec.interimResults = true;
-
-  rec.onresult = e => {
-    let t = '';
-    for (let i = 0; i < e.results.length; i++) t += e.results[i][0].transcript;
-    msg.value = (base + ' ' + t).trim();
-  };
-  rec.onend = () => stop();
-  rec.onerror = e => {
-    stop();
-    if (e.error === 'not-allowed') say('اسمح للمتصفح باستخدام المايك', true);
-  };
-}
-
-function start() {
-  if (!rec) return say('المايك مش مدعوم هنا', true);
-  base = msg.value;
-  try { rec.start(); } catch (e) {}
-  listening = true;
-  mic.classList.add('listening');
-  document.body.classList.add('is-listening');
-  hint.textContent = 'بسمعك... اتكلم';
-}
-function stop() {
-  listening = false;
-  mic.classList.remove('listening');
-  document.body.classList.remove('is-listening');
-  hint.textContent = 'اضغط وابدأ تكلم';
-  try { rec && rec.stop(); } catch (e) {}
-}
-mic.onclick = () => listening ? stop() : start();
-
 // ===== سجل الطلبات على نفس الجهاز والمتصفح =====
 const REQUESTS_KEY = 'parlamanak_requests_v1';
 
