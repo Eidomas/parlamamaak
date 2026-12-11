@@ -156,7 +156,14 @@
   <input id="name" placeholder="الاسم" required>
   <input id="num" placeholder="رقم العضوية" inputmode="numeric" required>
   <input id="phone" placeholder="رقم التليفون" type="tel" inputmode="tel" required>
+    
 </div>
+<select id="category" required style="width:100%;margin-top:10px;padding:12px;border-radius:12px;background:rgba(255,255,255,.08);color:#fff;border:1px solid rgba(255,255,255,.15);font:inherit;">
+  <option value="" disabled selected style="color:#000;">نوع الشكوى</option>
+  <option value="شكوى نشاط رياضي / لعبة" style="color:#000;">شكوى نشاط رياضي / لعبة</option>
+  <option value="شكوى إدارية / تنظيمية" style="color:#000;">شكوى إدارية / تنظيمية</option>
+  <option value="شكوى عامة بالمركز" style="color:#000;">شكوى عامة بالمركز</option>
+</select>
   <button id="send">إرسال</button>
 
 <button id="myRequests" class="link">
