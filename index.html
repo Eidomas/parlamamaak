@@ -264,6 +264,7 @@ function renderRequests() {
     details.appendChild(makeText('p', '', 'رقم العضوية: ' + (request.member || '—')));
     details.appendChild(makeText('p', '', 'رقم التليفون: ' + (request.phone || '—')));
     details.appendChild(makeText('p', '', 'نص الشكوى: ' + (request.message || '—')));
+    details.appendChild(makeText('p', '', 'نوع الشكوى: ' + (request.category || '—')));
 
     const toggle = makeText('button', 'request-action', 'عرض التفاصيل');
     toggle.type = 'button';
