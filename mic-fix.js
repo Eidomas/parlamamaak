@@ -1,4 +1,4 @@
-
+// المايك: كل ضغطة جلسة جديدة، والزرار في إيدينا مش في إيد المتصفح
 (() => {
   const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
   const noMic = !SR || /FBAN|FBAV|Instagram|; wv\)/.test(navigator.userAgent);
@@ -63,7 +63,7 @@
     const r = new SR(), base = msg.value.trim();
     let heard = false;
     r.lang = 'ar-EG';
-    r.continuous = false;
+    r.continuous = /iPad|iPhone|iPod/.test(navigator.userAgent); // الآيفون يفضل فاتح، وأندرويد بيكرر لو true
     r.interimResults = true;
     r.onstart = () => { if (on) ui(); };
     r.onresult = e => {
