@@ -49,6 +49,9 @@
   input:focus { border-color: #ffd166; background: rgba(255,255,255,.16); }
   input::placeholder { color: rgba(255,255,255,.55); }
 
+  #category { width: 100%; max-width: 420px; margin-top: 10px; padding: 12px; border-radius: 12px; background: rgba(255,255,255,.08); color: #fff; border: 1px solid rgba(255,255,255,.15); font: inherit; outline: none; }
+  #category:focus { border-color: #ffd166; background: rgba(255,255,255,.16); }
+
   #send { margin-top: 14px; width: 100%; max-width: 420px; padding: 14px; border: none; border-radius: 14px; background: linear-gradient(90deg, #06d6a0, #118ab2); color: #fff; font-size: 1.1rem; font-weight: 700; font-family: inherit; cursor: pointer; transition: transform .2s, box-shadow .2s; }
   #send:hover { transform: translateY(-3px); box-shadow: 0 10px 25px rgba(6,214,160,.4); }
   #send:active { transform: scale(.97); }
@@ -80,6 +83,7 @@
   body.show-requests #main > #hint,
   body.show-requests #main > #msg,
   body.show-requests #main > .row,
+  body.show-requests #main > #category,
   body.show-requests #main > #send,
   body.show-requests #main > #myRequests,
   body.show-requests #main > #toAbout {
@@ -153,17 +157,16 @@
 
   <textarea id="msg" placeholder="أو اكتب شكواك هنا..."></textarea>
   <div class="row">
-  <input id="name" placeholder="الاسم" required>
-  <input id="num" placeholder="رقم العضوية" inputmode="numeric" required>
-  <input id="phone" placeholder="رقم التليفون" type="tel" inputmode="tel" required>
-    
-</div>
-<select id="category" required style="width:100%;margin-top:10px;padding:12px;border-radius:12px;background:rgba(255,255,255,.08);color:#fff;border:1px solid rgba(255,255,255,.15);font:inherit;">
-  <option value="" disabled selected style="color:#000;">نوع الشكوى</option>
-  <option value="شكوى نشاط رياضي / لعبة" style="color:#000;">شكوى نشاط رياضي / لعبة</option>
-  <option value="شكوى إدارية / تنظيمية" style="color:#000;">شكوى إدارية / تنظيمية</option>
-  <option value="شكوى عامة بالمركز" style="color:#000;">شكوى عامة بالمركز</option>
-</select>
+    <input id="name" placeholder="الاسم" required>
+    <input id="num" placeholder="رقم العضوية" inputmode="numeric" required>
+    <input id="phone" placeholder="رقم التليفون" type="tel" inputmode="tel" required>
+  </div>
+  <select id="category" required>
+    <option value="" disabled selected style="color:#000;">نوع الشكوى</option>
+    <option value="شكوى نشاط رياضي / لعبة" style="color:#000;">شكوى نشاط رياضي / لعبة</option>
+    <option value="شكوى إدارية / تنظيمية" style="color:#000;">شكوى إدارية / تنظيمية</option>
+    <option value="شكوى عامة بالمركز" style="color:#000;">شكوى عامة بالمركز</option>
+  </select>
   <button id="send">إرسال</button>
 
 <button id="myRequests" class="link">
@@ -263,8 +266,8 @@ function renderRequests() {
     details.appendChild(makeText('p', '', 'الاسم: ' + (request.name || '—')));
     details.appendChild(makeText('p', '', 'رقم العضوية: ' + (request.member || '—')));
     details.appendChild(makeText('p', '', 'رقم التليفون: ' + (request.phone || '—')));
-    details.appendChild(makeText('p', '', 'نص الشكوى: ' + (request.message || '—')));
     details.appendChild(makeText('p', '', 'نوع الشكوى: ' + (request.category || '—')));
+    details.appendChild(makeText('p', '', 'نص الشكوى: ' + (request.message || '—')));
 
     const toggle = makeText('button', 'request-action', 'عرض التفاصيل');
     toggle.type = 'button';
@@ -315,9 +318,13 @@ $('send').onclick = async () => {
   const name = $('name').value.trim();
   const member = $('num').value.trim();
   const phone = $('phone').value.trim();
+  const category = $('category').value;
 
   if (!name || !member || !phone) {
     return say('من فضلك اكتب الاسم ورقم العضوية ورقم التليفون', true);
+  }
+  if (!category) {
+    return say('من فضلك اختر نوع الشكوى', true);
   }
   if (!text) return say('اكتب أو سجّل شكواك الأول', true);
   if (ENDPOINT.startsWith('PUT_')) return say('لسه محتاج تحط رابط الإرسال في الكود', true);
@@ -333,10 +340,10 @@ $('send').onclick = async () => {
     name: name,
     member: member,
     phone: phone,
+    category: category,
     status: 'جاري محاولة الإرسال'
   };
 
-  // نسجل المحاولة أولاً حتى لا تضيع من سجل المستخدم.
   requests.push(requestRecord);
   const savedBeforeSend = saveRequests();
   updateRequestCount();
@@ -350,7 +357,8 @@ $('send').onclick = async () => {
         message: text,
         name: name,
         member: member,
-        phone: phone
+        phone: phone,
+        category: category
       })
     });
 
@@ -368,6 +376,7 @@ $('send').onclick = async () => {
     $('name').value = '';
     $('num').value = '';
     $('phone').value = '';
+    $('category').value = '';
   } catch (e) {
     requestRecord.status = 'تعذر إكمال محاولة الإرسال — راجع الاتصال وحاول مرة أخرى';
     saveRequests();
