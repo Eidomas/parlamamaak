@@ -1,6 +1,7 @@
 (() => {
+  const GAS_URL = "https://script.google.com/macros/s/AKfycbwBIAaIpVKO-itgZHwTKu7fSMfqEE3cmyONTcYr_oGqb2AmJZaO4v4OaVUIErUT2RE/exec";
+  const GAS_TOKEN = 'PARLAMANAK_CLUB_2026';
   const DRAFT_KEY = 'parlamanak_draft_v1';
-  const KEY_STORAGE = 'groq_api_key_v1';
 
   let mediaRecorder = null;
   let audioChunks = [];
@@ -18,22 +19,10 @@
 
   msg.addEventListener('input', saveDraft);
 
-  function getApiKey() {
-    let k = '';
-    try { k = (localStorage.getItem(KEY_STORAGE) || '').trim(); } catch (e) {}
-    if (!k) {
-      k = (window.prompt('اكتب مفتاح Groq API هنا (هيتحفظ على جهازك بس):') || '').trim();
-      if (k) {
-        try { localStorage.setItem(KEY_STORAGE, k); } catch (e) {}
-      }
-    }
-    return k;
-  }
-
   function setUI(recording, text) {
     mic.classList.toggle('listening', recording);
     document.body.classList.toggle('is-listening', recording);
-    hint.textContent = text || (recording ? 'بسجّل صوتك... اضغط تاني للتحويل' : 'اضغط على المايك واتكلم');
+    hint.textContent = text || (recording ? 'بسجّل الشكوى... اضغط تاني للتحويل' : 'اضغط على المايك واتكلم');
   }
 
   function cleanupStream() {
@@ -43,26 +32,38 @@
     }
   }
 
-  async function transcribeAudio(blob, apiKey) {
+  function blobToBase64(blob) {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onloadend = () => {
+        const result = String(reader.result || '');
+        const base64 = result.includes(',') ? result.split(',')[1] : '';
+        resolve(base64);
+      };
+      reader.onerror = reject;
+      reader.readAsDataURL(blob);
+    });
+  }
+
+  async function transcribeViaAppsScript(blob) {
     setUI(false, 'جاري تحويل صوتك لكلام...');
     try {
-      const ext = (blob.type || '').includes('mp4') ? 'm4a' : 'webm';
-      const formData = new FormData();
-      formData.append('file', blob, `audio.${ext}`);
-      formData.append('model', 'whisper-large-v3-turbo');
-      formData.append('language', 'ar');
-      formData.append('response_format', 'json');
-
-      const res = await fetch('https://api.groq.com/openai/v1/audio/transcriptions', {
+      const audioBase64 = await blobToBase64(blob);
+      const res = await fetch(GAS_URL, {
         method: 'POST',
-        headers: {
-          'Authorization': `Bearer ${apiKey}`
-        },
-        body: formData
+        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+        body: JSON.stringify({
+          action: 'transcribe',
+          token: GAS_TOKEN,
+          mimeType: blob.type || 'audio/mp4',
+          audioBase64
+        })
       });
 
       const data = await res.json();
-      if (!res.ok) throw new Error(data.error?.message || 'فشل التحويل');
+      if (!res.ok || !data.ok) {
+        throw new Error(data.error || 'فشل التفريغ');
+      }
 
       const newText = (data.text || '').trim();
       if (newText) {
@@ -75,17 +76,11 @@
       }
     } catch (err) {
       setUI(false);
-      say('حصلت مشكلة في تحويل الصوت، جرّب تاني', true);
+      say('تعذر تحويل الصوت الآن، جرّب تاني أو اكتب الشكوى يدويًا', true);
     }
   }
 
   async function startRecording() {
-    const apiKey = getApiKey();
-    if (!apiKey) {
-      setUI(false, 'محتاج مفتاح Groq عشان يحوّل الصوت');
-      return;
-    }
-
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
       say('المتصفح مش بيدعم المايك، افتح في Safari أو Chrome', true);
       return;
@@ -114,7 +109,7 @@
         const blob = new Blob(audioChunks, { type });
         cleanupStream();
         if (blob.size > 1000) {
-          transcribeAudio(blob, apiKey);
+          transcribeViaAppsScript(blob);
         } else {
           setUI(false, 'التسجيل قصير جدًا، اضغط واتكلم');
         }
@@ -133,4 +128,33 @@
 
   function stopRecording() {
     isRecording = false;
-    if (mediaRecorder && mediaRecorder.state !== 'inactive')
+    if (mediaRecorder && mediaRecorder.state !== 'inactive') {
+      mediaRecorder.stop();
+    } else {
+      cleanupStream();
+      setUI(false);
+    }
+  }
+
+  mic.onclick = () => {
+    if (isRecording) {
+      stopRecording();
+    } else {
+      startRecording();
+    }
+  };
+
+  const sendBtn = $('send');
+  if (sendBtn) {
+    sendBtn.addEventListener('click', () => {
+      if (isRecording) stopRecording();
+      setTimeout(() => {
+        if (!msg.value.trim()) {
+          try { localStorage.removeItem(DRAFT_KEY); } catch (e) {}
+        }
+      }, 600);
+    }, true);
+  }
+
+  setUI(false);
+})();
