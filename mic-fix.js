@@ -1,4 +1,4 @@
-// المايك: كل ضغطة جلسة جديدة، والزرار في إيدينا مش في إيد المتصفح
+
 (() => {
   const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
   const noMic = !SR || /FBAN|FBAV|Instagram|; wv\)/.test(navigator.userAgent);
@@ -32,15 +32,25 @@
     rec = null;
   }
 
+  // مفيش جلسة جديدة إلا لما القديمة تقفل خالص (مهم للآيفون)
   function stop(note, discard) {
     on = false;
     clearTimeout(idle);
-    ui(note);
-    if (discard) return drop();
-    if (!rec) return;
-    rec.onerror = rec.onend = null;
-    try { rec.stop(); } catch (e) {} // علشان آخر كلمة تلحق تتكتب
-    killer = setTimeout(drop, 1000);
+    clearTimeout(killer);
+    const r = rec;
+    if (!r) return ui(note);
+    mic.disabled = true;
+    ui('ثانية واحدة...');
+    const done = () => {
+      if (rec !== r) return;
+      drop();
+      setTimeout(() => { mic.disabled = false; ui(note); }, 500);
+    };
+    r.onstart = r.onerror = null;
+    if (discard) r.onresult = null;
+    r.onend = done;
+    killer = setTimeout(done, 1500);
+    try { discard ? r.abort() : r.stop(); } catch (e) { done(); }
   }
 
   function wait() { // 15 ثانية من غير كلام = اقفل
@@ -75,9 +85,10 @@
       say(again ? 'دوس المايك تاني تكمل' : ERRORS[e.error] || 'المايك وقف، جرّب تاني', true);
     };
     r.onend = () => {
+      rec = null;
       if (!on) return;
-      if (!heard && ++empty >= 3) return stop('مسمعتش صوت، دوس تاني', true);
-      setTimeout(() => { if (on && rec === r) listen(true); }, 250);
+      if (!heard && ++empty >= 3) return stop('مسمعتش صوت، دوس تاني');
+      setTimeout(() => { if (on && !rec) listen(true); }, 400);
     };
     rec = r;
     try { r.start(); } catch (e) { stop('دوس المايك تاني', true); }
@@ -101,6 +112,7 @@
     #main > * { flex-shrink: 0; }
     #main > h1 { margin-top: auto; }
     #main > #toAbout { margin-bottom: auto; }
+    #mic:disabled { opacity: .5; }
   ` }));
   ui(noMic ? NO_MIC : '');
 })();
