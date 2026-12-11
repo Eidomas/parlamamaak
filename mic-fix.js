@@ -1,213 +1,106 @@
+// المايك: كل ضغطة جلسة جديدة، والزرار في إيدينا مش في إيد المتصفح
 (() => {
   const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
-  const ua = navigator.userAgent || '';
-  const isIOS = /iPad|iPhone|iPod/.test(ua);
-  const noMic = !SR || /FBAN|FBAV|Instagram|; wv\)/.test(ua);
-  const NO_MIC = 'المايك مش شغال هنا، افتح اللينك في Chrome أو Safari أو استخدم مايك الكيبورد';
-  const DRAFT_KEY = 'parlamanak_draft_v1';
-
-  const MIC_ERRORS = {
+  const noMic = !SR || /FBAN|FBAV|Instagram|; wv\)/.test(navigator.userAgent);
+  const NO_MIC = 'استخدم مايك الكيبورد، أو افتح اللينك في Chrome أو Safari';
+  const ERRORS = {
     'not-allowed': 'اسمح للموقع باستخدام المايك من إعدادات المتصفح',
-    'service-not-allowed': 'خدمة الصوت مقفولة. على الآيفون فعّل الإملاء (Dictation) واستخدم Safari',
-    'audio-capture': 'مش لاقي مايك، أو تطبيق تاني مستخدمه',
-    'network': 'تحويل الصوت محتاج إنترنت، راجع الاتصال',
-    'language-not-supported': 'المتصفح ده مش بيدعم العربي'
+    'service-not-allowed': 'على الآيفون فعّل الإملاء (Dictation) واستخدم Safari',
+    'network': 'المايك محتاج إنترنت',
+    'audio-capture': 'مش لاقي مايك، أو تطبيق تاني مستخدمه'
   };
+  const DRAFT = 'parlamanak_draft_v1';
+  let rec = null, on = false, empty = 0, idle, killer;
 
-  let rec = null;
-  let active = false;
-  let started = false;
-  let baseText = '';
-  let finalText = '';
-  let delayTimer = null;
-  let bootTimer = null;
+  const save = () => { try { localStorage.setItem(DRAFT, msg.value); } catch (e) {} };
+  try { msg.value = msg.value || localStorage.getItem(DRAFT) || ''; } catch (e) {}
+  msg.addEventListener('input', save);
+  window.addEventListener('pagehide', save);
 
-  try {
-    const saved = localStorage.getItem(DRAFT_KEY);
-    if (saved && !msg.value.trim()) msg.value = saved;
-  } catch (e) {}
-
-  function saveDraft() {
-    try { localStorage.setItem(DRAFT_KEY, msg.value); } catch (e) {}
+  function ui(note) {
+    mic.classList.toggle('listening', on);
+    document.body.classList.toggle('is-listening', on);
+    mic.textContent = on ? '⏹️' : '🎤';
+    hint.textContent = note || (on ? 'بسمعك... دوس تاني للإيقاف' : 'اضغط وابدأ تكلم');
   }
 
-  msg.addEventListener('input', saveDraft);
-
-  function joinWords(a, b) {
-    const x = (a || '').trim();
-    const y = (b || '').trim();
-    if (!x) return y;
-    if (!y) return x;
-    return x + ' ' + y;
-  }
-
-  function clearAllTimers() {
-    clearTimeout(delayTimer);
-    clearTimeout(bootTimer);
-    delayTimer = null;
-    bootTimer = null;
-  }
-
-  function setUI(listening, text) {
-    mic.classList.toggle('listening', listening);
-    document.body.classList.toggle('is-listening', listening);
-    hint.textContent = text || (listening ? 'بسمعك... اضغط تاني للوقوف' : noMic ? NO_MIC : 'اضغط وابدأ تكلم');
-  }
-
-  function killInstance(inst) {
-    if (!inst) return;
-    inst.onstart = null;
-    inst.onresult = null;
-    inst.onerror = null;
-    inst.onend = null;
-    try { inst.stop(); } catch (e) {}
-    try { inst.abort(); } catch (e) {}
-  }
-
-  function stopRecording(messageOverride) {
-    clearAllTimers();
-    active = false;
-    started = false;
-    saveDraft();
-
-    const old = rec;
+  function drop() { // يقفل الجلسة القديمة نهائيًا
+    clearTimeout(killer);
+    if (!rec) return;
+    rec.onstart = rec.onresult = rec.onerror = rec.onend = null;
+    try { rec.abort(); } catch (e) {}
     rec = null;
-    killInstance(old);
-
-    setUI(false, messageOverride);
   }
 
-  function openEngine() {
-    if (!active || noMic) return;
+  function stop(note, discard) {
+    on = false;
+    clearTimeout(idle);
+    ui(note);
+    if (discard) return drop();
+    if (!rec) return;
+    rec.onerror = rec.onend = null;
+    try { rec.stop(); } catch (e) {} // علشان آخر كلمة تلحق تتكتب
+    killer = setTimeout(drop, 1000);
+  }
 
-    killInstance(rec);
-    rec = null;
-    started = false;
+  function wait() { // 15 ثانية من غير كلام = اقفل
+    clearTimeout(idle);
+    idle = setTimeout(() => stop('وقف عشان مفيش صوت، دوس تاني', true), 15000);
+  }
 
-    baseText = msg.value.trim();
-    finalText = '';
-
-    const r = new SR();
-    rec = r;
+  function listen(again) {
+    drop();
+    const r = new SR(), base = msg.value.trim();
+    let heard = false;
     r.lang = 'ar-EG';
     r.continuous = false;
     r.interimResults = true;
-
-    r.onstart = () => {
-      if (!active || rec !== r) return;
-      started = true;
-      clearTimeout(bootTimer);
-      bootTimer = null;
-      setUI(true);
-    };
-
+    r.onstart = () => { if (on) ui(); };
     r.onresult = e => {
-      if (!active || rec !== r) return;
-      let finals = '';
-      let interim = '';
-
-      for (let i = e.resultIndex; i < e.results.length; i++) {
-        const item = e.results[i];
-        const t = item && item[0] ? item[0].transcript : '';
-        if (!t) continue;
-        if (item.isFinal) {
-          finals += ' ' + t;
-        } else {
-          interim += ' ' + t;
-        }
+      let text = '';
+      for (let i = 0; i < e.results.length; i++) {
+        const part = e.results[i][0].transcript.trim();
+        text = part.startsWith(text) ? part : text + ' ' + part; // يمنع التكرار
       }
-
-      if (finals.trim()) {
-        finalText = joinWords(finalText, finals);
-      }
-
-      const full = joinWords(baseText, joinWords(finalText, interim));
-      if (full) {
-        msg.value = full;
-        saveDraft();
-      }
+      if (!text) return;
+      heard = true;
+      empty = 0;
+      msg.value = (base + ' ' + text).trim();
+      save();
+      if (on) wait();
     };
-
     r.onerror = e => {
-      if (rec !== r) return;
-      if (e.error === 'no-speech') {
-        stopRecording('مسمعتش صوت واضح، اضغط المايك تاني');
-        return;
-      }
-      if (e.error === 'aborted') {
-        stopRecording();
-        return;
-      }
-      stopRecording();
-      say(MIC_ERRORS[e.error] || 'المايك وقف، جرّب تاني', true);
+      if (e.error === 'no-speech' || e.error === 'aborted') return; // onend يكمل
+      stop('', true);
+      say(again ? 'دوس المايك تاني تكمل' : ERRORS[e.error] || 'المايك وقف، جرّب تاني', true);
     };
-
     r.onend = () => {
-      if (rec !== r) return;
-      stopRecording();
+      if (!on) return;
+      if (!heard && ++empty >= 3) return stop('مسمعتش صوت، دوس تاني', true);
+      setTimeout(() => { if (on && rec === r) listen(true); }, 250);
     };
-
-    bootTimer = setTimeout(() => {
-      if (!active || rec !== r || started) return;
-      stopRecording(
-        isIOS
-          ? 'المايك على الآيفون قفل أو محتاج ضغطة كمان (أو مايك الكيبورد)'
-          : 'المايك لم يبدأ، جرّب الضغط مرة أخرى'
-      );
-    }, 2000);
-
-    try {
-      r.start();
-    } catch (e) {
-      stopRecording('المايك مشغول، اضغط تاني');
-    }
+    rec = r;
+    try { r.start(); } catch (e) { stop('دوس المايك تاني', true); }
   }
 
   mic.onclick = () => {
-    if (noMic) {
-      say(NO_MIC, true);
-      return;
-    }
-
-    if (active || delayTimer || bootTimer) {
-      stopRecording();
-      return;
-    }
-
-    active = true;
-    started = false;
-    setUI(false, 'جاري تشغيل المايك...');
-
-    delayTimer = setTimeout(() => {
-      delayTimer = null;
-      openEngine();
-    }, isIOS ? 500 : 120);
+    if (on) return stop();
+    if (noMic) { msg.focus(); return say(NO_MIC, true); }
+    on = true;
+    empty = 0;
+    ui('ثانية واحدة...');
+    wait();
+    listen(); // من جوه الضغطة مباشرة، من غير تأخير
   };
 
-  document.addEventListener('visibilitychange', () => {
-    if (document.hidden && active) stopRecording();
-  });
+  $('send').addEventListener('click', () => stop('', true), true);
+  document.addEventListener('visibilitychange', () => { if (document.hidden && on) stop('', true); });
 
-  const sendBtn = $('send');
-  if (sendBtn) {
-    sendBtn.addEventListener('click', () => {
-      stopRecording();
-      setTimeout(() => {
-        if (!msg.value.trim()) {
-          try { localStorage.removeItem(DRAFT_KEY); } catch (e) {}
-        }
-      }, 600);
-    }, true);
-  }
-
-  setUI(false);
-
-  document.head.appendChild(Object.assign(document.createElement('style'), {
-    textContent: `
-      #main { justify-content: flex-start; overflow-y: auto; }
-      #main > * { flex-shrink: 0; }
-      #main > h1 { margin-top: auto; }
-      #main > #toAbout { margin-bottom: auto; }
-    `
-  }));
+  document.head.appendChild(Object.assign(document.createElement('style'), { textContent: `
+    #main { justify-content: flex-start; overflow-y: auto; }
+    #main > * { flex-shrink: 0; }
+    #main > h1 { margin-top: auto; }
+    #main > #toAbout { margin-bottom: auto; }
+  ` }));
+  ui(noMic ? NO_MIC : '');
 })();
