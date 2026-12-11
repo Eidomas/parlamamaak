@@ -1,22 +1,11 @@
 (() => {
-  const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
-  const ua = navigator.userAgent || '';
-  const noMic = !SR || /FBAN|FBAV|Instagram|; wv\)/.test(ua);
-  const NO_MIC = 'المايك مش شغال هنا، افتح اللينك في Chrome أو Safari';
   const DRAFT_KEY = 'parlamanak_draft_v1';
+  const KEY_STORAGE = 'groq_api_key_v1';
 
-  const MIC_ERRORS = {
-    'not-allowed': 'اسمح للموقع باستخدام المايك من إعدادات المتصفح',
-    'service-not-allowed': 'خدمة الصوت مقفولة. على الآيفون فعّل الإملاء (Dictation) واستخدم Safari',
-    'audio-capture': 'مش لاقي مايك، أو تطبيق تاني مستخدمه',
-    'network': 'تحويل الصوت محتاج إنترنت، راجع الاتصال',
-    'language-not-supported': 'المتصفح ده مش بيدعم العربي'
-  };
-
-  let rec = null;
-  let listening = false;
-  let base = '';
-  let confirmed = '';
+  let mediaRecorder = null;
+  let audioChunks = [];
+  let isRecording = false;
+  let activeStream = null;
 
   try {
     const saved = localStorage.getItem(DRAFT_KEY);
@@ -29,129 +18,119 @@
 
   msg.addEventListener('input', saveDraft);
 
-  function combine(a, b) {
-    const x = (a || '').trim();
-    const y = (b || '').trim();
-    if (!x) return y;
-    if (!y) return x;
-    return x + ' ' + y;
-  }
-
-  function ui(on, text) {
-    mic.classList.toggle('listening', on);
-    document.body.classList.toggle('is-listening', on);
-    hint.textContent = text || (on ? 'بسمعك... اتكلم (اضغط تاني للإيقاف)' : noMic ? NO_MIC : 'اضغط وابدأ تكلم');
-  }
-
-  function stopMic() {
-    listening = false;
-    saveDraft();
-    const current = rec;
-    rec = null;
-    if (current) {
-      current.onstart = null;
-      current.onresult = null;
-      current.onerror = null;
-      current.onend = null;
-      try { current.stop(); } catch (e) {}
-      try { current.abort(); } catch (e) {}
+  function getApiKey() {
+    let k = '';
+    try { k = (localStorage.getItem(KEY_STORAGE) || '').trim(); } catch (e) {}
+    if (!k) {
+      k = (window.prompt('اكتب مفتاح Groq API هنا (هيتحفظ على جهازك بس):') || '').trim();
+      if (k) {
+        try { localStorage.setItem(KEY_STORAGE, k); } catch (e) {}
+      }
     }
-    ui(false);
+    return k;
   }
 
-  function startMic() {
-    if (noMic) return say(NO_MIC, true);
-    stopMic();
+  function setUI(recording, text) {
+    mic.classList.toggle('listening', recording);
+    document.body.classList.toggle('is-listening', recording);
+    hint.textContent = text || (recording ? 'بسجّل صوتك... اضغط تاني للتحويل' : 'اضغط على المايك واتكلم');
+  }
 
-    base = msg.value.trim();
-    confirmed = '';
-    listening = true;
-    ui(false, 'جاري تشغيل المايك...');
+  function cleanupStream() {
+    if (activeStream) {
+      activeStream.getTracks().forEach(t => t.stop());
+      activeStream = null;
+    }
+  }
 
-    const r = new SR();
-    rec = r;
-    r.lang = 'ar-EG';
-    r.continuous = false;
-    r.interimResults = true;
+  async function transcribeAudio(blob, apiKey) {
+    setUI(false, 'جاري تحويل صوتك لكلام...');
+    try {
+      const ext = (blob.type || '').includes('mp4') ? 'm4a' : 'webm';
+      const formData = new FormData();
+      formData.append('file', blob, `audio.${ext}`);
+      formData.append('model', 'whisper-large-v3-turbo');
+      formData.append('language', 'ar');
+      formData.append('response_format', 'json');
 
-    r.onstart = () => {
-      if (rec !== r || !listening) return;
-      ui(true);
-    };
+      const res = await fetch('https://api.groq.com/openai/v1/audio/transcriptions', {
+        method: 'POST',
+        headers: {
+          'Authorization': `Bearer ${apiKey}`
+        },
+        body: formData
+      });
 
-    r.onresult = e => {
-      if (rec !== r || !listening) return;
-      let interim = '';
-      let finals = '';
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error?.message || 'فشل التحويل');
 
-      for (let i = e.resultIndex; i < e.results.length; i++) {
-        const res = e.results[i];
-        const t = res && res[0] ? res[0].transcript : '';
-        if (!t) continue;
-        if (res.isFinal) {
-          finals += ' ' + t;
-        } else {
-          interim += ' ' + t;
-        }
-      }
-
-      if (finals.trim()) confirmed = combine(confirmed, finals);
-      const out = combine(base, combine(confirmed, interim));
-      if (out) {
-        msg.value = out;
+      const newText = (data.text || '').trim();
+      if (newText) {
+        const oldText = msg.value.trim();
+        msg.value = oldText ? `${oldText} ${newText}` : newText;
         saveDraft();
+        setUI(false, 'تم تحويل الصوت! اضغط تاني لو حابب تكمل');
+      } else {
+        setUI(false, 'مسمعتش صوت واضح، جرّب تاني');
       }
-    };
+    } catch (err) {
+      setUI(false);
+      say('حصلت مشكلة في تحويل الصوت، جرّب تاني', true);
+    }
+  }
 
-    r.onerror = e => {
-      if (rec !== r) return;
-      if (e.error === 'no-speech' || e.error === 'aborted') {
-        stopMic();
-        return;
-      }
-      stopMic();
-      say(MIC_ERRORS[e.error] || 'المايك وقف، اضغط تاني للتكملة', true);
-    };
+  async function startRecording() {
+    const apiKey = getApiKey();
+    if (!apiKey) {
+      setUI(false, 'محتاج مفتاح Groq عشان يحوّل الصوت');
+      return;
+    }
 
-    r.onend = () => {
-      if (rec !== r) return;
-      stopMic();
-    };
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      say('المتصفح مش بيدعم المايك، افتح في Safari أو Chrome', true);
+      return;
+    }
 
     try {
-      r.start();
+      activeStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      audioChunks = [];
+
+      const mimeType = (typeof MediaRecorder !== 'undefined' && MediaRecorder.isTypeSupported('audio/mp4'))
+        ? 'audio/mp4'
+        : (typeof MediaRecorder !== 'undefined' && MediaRecorder.isTypeSupported('audio/webm'))
+        ? 'audio/webm'
+        : '';
+
+      mediaRecorder = mimeType
+        ? new MediaRecorder(activeStream, { mimeType })
+        : new MediaRecorder(activeStream);
+
+      mediaRecorder.ondataavailable = e => {
+        if (e.data && e.data.size > 0) audioChunks.push(e.data);
+      };
+
+      mediaRecorder.onstop = () => {
+        const type = mediaRecorder.mimeType || 'audio/mp4';
+        const blob = new Blob(audioChunks, { type });
+        cleanupStream();
+        if (blob.size > 1000) {
+          transcribeAudio(blob, apiKey);
+        } else {
+          setUI(false, 'التسجيل قصير جدًا، اضغط واتكلم');
+        }
+      };
+
+      mediaRecorder.start();
+      isRecording = true;
+      setUI(true);
     } catch (e) {
-      stopMic();
-      say('المايك مشغول، اضغط تاني', true);
+      cleanupStream();
+      isRecording = false;
+      setUI(false);
+      say('اسمح للموقع باستخدام المايك من إعدادات المتصفح', true);
     }
   }
 
-  mic.onclick = () => (listening ? stopMic() : startMic());
-
-  document.addEventListener('visibilitychange', () => {
-    if (document.hidden && listening) stopMic();
-  });
-
-  const sendBtn = $('send');
-  if (sendBtn) {
-    sendBtn.addEventListener('click', () => {
-      stopMic();
-      setTimeout(() => {
-        if (!msg.value.trim()) {
-          try { localStorage.removeItem(DRAFT_KEY); } catch (e) {}
-        }
-      }, 600);
-    }, true);
-  }
-
-  ui(false);
-
-  document.head.appendChild(Object.assign(document.createElement('style'), {
-    textContent: `
-      #main { justify-content: flex-start; overflow-y: auto; }
-      #main > * { flex-shrink: 0; }
-      #main > h1 { margin-top: auto; }
-      #main > #toAbout { margin-bottom: auto; }
-    `
-  }));
-})();
+  function stopRecording() {
+    isRecording = false;
+    if (mediaRecorder && mediaRecorder.state !== 'inactive')
