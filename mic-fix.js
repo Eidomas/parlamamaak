@@ -33,66 +33,115 @@
   recognition.interimResults = true;
   recognition.maxAlternatives = 1;
 
-  let isListening = false;
+  let wantListening = false;
   let baseText = '';
   let finalTranscript = '';
+  let restartTimer = null;
+  let lastError = '';
+
+  function clearRestartTimer() {
+    if (restartTimer) {
+      clearTimeout(restartTimer);
+      restartTimer = null;
+    }
+  }
 
   function setListeningUI(active) {
-    isListening = active;
     micBtn.classList.toggle('listening', active);
     document.body.classList.toggle('is-listening', active);
     micBtn.setAttribute('aria-label', active ? 'إيقاف التسجيل' : 'ابدأ التسجيل');
     setHint(active ? 'جاري الاستماع... اتكلم أو اضغط للإيقاف' : 'اضغط وابدأ تكلم');
   }
 
-  micBtn.addEventListener('click', () => {
-    if (isListening) {
+  function stopSession() {
+    wantListening = false;
+    clearRestartTimer();
+    setListeningUI(false);
+    try {
       recognition.stop();
-      return;
-    }
+    } catch (e) {}
+  }
 
-    baseText = msgBox.value.trim();
-    finalTranscript = '';
-
+  function startRecognitionSafe() {
+    clearRestartTimer();
+    lastError = '';
     try {
       recognition.start();
       setListeningUI(true);
     } catch (err) {
-      setListeningUI(false);
-      showMsg('تعذر تشغيل المايك، جرّب مرة أخرى', true);
+      if (wantListening) {
+        restartTimer = setTimeout(() => {
+          if (wantListening) startRecognitionSafe();
+        }, 350);
+      } else {
+        setListeningUI(false);
+        showMsg('تعذر تشغيل المايك، جرّب مرة أخرى', true);
+      }
     }
+  }
+
+  micBtn.addEventListener('click', () => {
+    if (wantListening) {
+      stopSession();
+      return;
+    }
+
+    wantListening = true;
+    baseText = msgBox.value.trim();
+    finalTranscript = '';
+    startRecognitionSafe();
   });
 
   recognition.onresult = (event) => {
     let interimTranscript = '';
 
     for (let i = event.resultIndex; i < event.results.length; i++) {
-      const transcript = event.results[i][0].transcript;
+      const piece = event.results[i][0].transcript.trim();
+      if (!piece) continue;
+
       if (event.results[i].isFinal) {
-        finalTranscript += (finalTranscript ? ' ' : '') + transcript.trim();
+        finalTranscript = finalTranscript ? `${finalTranscript} ${piece}` : piece;
       } else {
-        interimTranscript += transcript;
+        interimTranscript = interimTranscript ? `${interimTranscript} ${piece}` : piece;
       }
     }
 
-    const combinedSpeech = [finalTranscript, interimTranscript].filter(Boolean).join(' ').trim();
-    msgBox.value = [baseText, combinedSpeech].filter(Boolean).join(' ');
+    const speechPart = [finalTranscript, interimTranscript].filter(Boolean).join(' ').trim();
+    msgBox.value = [baseText, speechPart].filter(Boolean).join(' ');
   };
 
   recognition.onerror = (event) => {
-    setListeningUI(false);
-    if (event.error === 'not-allowed' || event.error === 'service-not-allowed') {
+    lastError = event.error || '';
+
+    if (lastError === 'not-allowed' || lastError === 'service-not-allowed') {
+      stopSession();
       showMsg('اسمح بالوصول للميكروفون من إعدادات المتصفح', true);
-    } else if (event.error === 'no-speech') {
-      showMsg('لم يتم التقاط صوت، جرّب التحدث مرة أخرى', true);
-    } else if (event.error === 'audio-capture') {
+    } else if (lastError === 'audio-capture') {
+      stopSession();
       showMsg('لا يوجد ميكروفون متاح على الجهاز', true);
-    } else {
-      showMsg('حدثت مشكلة أثناء التسجيل الصوتي', true);
+    } else if (lastError === 'no-speech') {
+      // طبيعي أثناء الصمت؛ سيُعاد التشغيل تلقائيًا عبر onend إذا ظل wantListening مفعّلًا
+    } else if (wantListening) {
+      showMsg('انقطع الاتصال مؤقتًا، جاري إعادة تشغيل المايك...', false);
     }
   };
 
   recognition.onend = () => {
-    setListeningUI(false);
+    if (!wantListening) {
+      setListeningUI(false);
+      return;
+    }
+
+    if (lastError === 'not-allowed' || lastError === 'service-not-allowed' || lastError === 'audio-capture') {
+      stopSession();
+      return;
+    }
+
+    clearRestartTimer();
+    restartTimer = setTimeout(() => {
+      if (wantListening) {
+        startRecognitionSafe();
+      }
+    }, 200);
   };
 })();
