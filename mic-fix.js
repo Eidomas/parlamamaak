@@ -35,21 +35,17 @@
   let recognition = null;
   let wantListening = false;
   let manualStopping = false;
+  let isStarting = false;
   let baseText = '';
   let finalTranscript = '';
   let restartTimer = null;
-  let watchdogTimer = null;
   let lastError = '';
   let sessionToken = 0;
 
-  function clearTimers() {
+  function clearRestartTimer() {
     if (restartTimer) {
       clearTimeout(restartTimer);
       restartTimer = null;
-    }
-    if (watchdogTimer) {
-      clearTimeout(watchdogTimer);
-      watchdogTimer = null;
     }
   }
 
@@ -60,46 +56,38 @@
     setHint(active ? 'جاري الاستماع... اتكلم أو اضغط للإيقاف' : 'اضغط وابدأ تكلم');
   }
 
-  function detachAndClose(rec) {
+  function closeRecognizer(rec, useAbort = false) {
     if (!rec) return;
     rec.onstart = null;
-    rec.onaudiostart = null;
-    rec.onspeechstart = null;
     rec.onresult = null;
     rec.onerror = null;
     rec.onend = null;
-    try { rec.abort(); } catch (e) {}
-    try { rec.stop(); } catch (e) {}
+    try {
+      if (useAbort && typeof rec.abort === 'function') {
+        rec.abort();
+      } else if (typeof rec.stop === 'function') {
+        rec.stop();
+      }
+    } catch (e) {}
   }
 
   function stopSession(byUser = true) {
     sessionToken += 1;
     wantListening = false;
     manualStopping = Boolean(byUser);
-    clearTimers();
+    isStarting = false;
+    clearRestartTimer();
     setListeningUI(false);
 
     const current = recognition;
     recognition = null;
-    detachAndClose(current);
-  }
-
-  function resetWatchdog(token) {
-    if (watchdogTimer) {
-      clearTimeout(watchdogTimer);
-      watchdogTimer = null;
-    }
-    if (!avoidAutoRestart || !wantListening || token !== sessionToken) return;
-
-    // على iOS أحيانًا الجلسة تعلق بصمت بعد قفل وفتح متكرر؛ نجددها بهدوء لو مفيش أي استجابة
-    watchdogTimer = setTimeout(() => {
-      if (!wantListening || token !== sessionToken) return;
-      startSession(150);
-    }, 12000);
+    closeRecognizer(current, avoidAutoRestart);
   }
 
   function startSession(delayMs = 0) {
-    clearTimers();
+    clearRestartTimer();
+    if (isStarting) return;
+
     sessionToken += 1;
     const token = sessionToken;
     wantListening = true;
@@ -107,11 +95,15 @@
     lastError = '';
 
     const run = () => {
-      if (!wantListening || token !== sessionToken) return;
+      if (!wantListening || token !== sessionToken) {
+        isStarting = false;
+        return;
+      }
 
+      isStarting = true;
       const prev = recognition;
       recognition = null;
-      detachAndClose(prev);
+      closeRecognizer(prev, false);
 
       const rec = new SpeechRecognition();
       rec.lang = 'ar-EG';
@@ -121,18 +113,13 @@
 
       rec.onstart = () => {
         if (token !== sessionToken || !wantListening) return;
+        isStarting = false;
         setListeningUI(true);
-        resetWatchdog(token);
-      };
-
-      rec.onspeechstart = () => {
-        if (token !== sessionToken || !wantListening) return;
-        resetWatchdog(token);
       };
 
       rec.onresult = (event) => {
         if (token !== sessionToken || !wantListening) return;
-        resetWatchdog(token);
+        isStarting = false;
 
         let interimTranscript = '';
         for (let i = event.resultIndex; i < event.results.length; i++) {
@@ -152,6 +139,7 @@
 
       rec.onerror = (event) => {
         if (token !== sessionToken) return;
+        isStarting = false;
         lastError = event.error || '';
 
         if (lastError === 'not-allowed' || lastError === 'service-not-allowed') {
@@ -161,19 +149,15 @@
           stopSession(false);
           showMsg('لا يوجد ميكروفون متاح على الجهاز', true);
         } else if (lastError === 'no-speech' || lastError === 'aborted') {
-          // عادي أثناء الصمت أو تبديل الجلسة
-        } else if (avoidAutoRestart) {
-          stopSession(false);
+          // تجاهل الأخطاء العادية أثناء الصمت أو الإيقاف
+        } else if (!wantListening) {
           showMsg('حدثت مشكلة أثناء التسجيل الصوتي', true);
         }
       };
 
       rec.onend = () => {
         if (token !== sessionToken) return;
-        if (watchdogTimer) {
-          clearTimeout(watchdogTimer);
-          watchdogTimer = null;
-        }
+        isStarting = false;
 
         if (!wantListening || manualStopping) {
           manualStopping = false;
@@ -204,8 +188,8 @@
       try {
         rec.start();
         setListeningUI(true);
-        resetWatchdog(token);
       } catch (err) {
+        isStarting = false;
         if (token !== sessionToken) return;
         stopSession(false);
         showMsg('تعذر تشغيل المايك، جرّب الضغط مرة أخرى', true);
@@ -220,13 +204,13 @@
   }
 
   micBtn.addEventListener('click', () => {
-    if (wantListening) {
+    if (wantListening || isStarting) {
       stopSession(true);
       return;
     }
 
     baseText = msgBox.value.trim();
     finalTranscript = '';
-    startSession(avoidAutoRestart ? 300 : 120);
+    startSession(avoidAutoRestart ? 400 : 120);
   });
 })();
