@@ -38,6 +38,7 @@
   let finalTranscript = '';
   let restartTimer = null;
   let lastError = '';
+  let retryCount = 0;
 
   function clearRestartTimer() {
     if (restartTimer) {
@@ -55,28 +56,43 @@
 
   function stopSession() {
     wantListening = false;
+    retryCount = 0;
     clearRestartTimer();
     setListeningUI(false);
     try {
-      recognition.stop();
-    } catch (e) {}
+      recognition.abort();
+    } catch (e) {
+      try {
+        recognition.stop();
+      } catch (err) {}
+    }
   }
 
-  function startRecognitionSafe() {
+  function startRecognitionSafe(delayMs = 0) {
     clearRestartTimer();
-    lastError = '';
-    try {
-      recognition.start();
-      setListeningUI(true);
-    } catch (err) {
-      if (wantListening) {
-        restartTimer = setTimeout(() => {
-          if (wantListening) startRecognitionSafe();
-        }, 350);
-      } else {
-        setListeningUI(false);
-        showMsg('تعذر تشغيل المايك، جرّب مرة أخرى', true);
+    if (!wantListening) return;
+
+    const runStart = () => {
+      if (!wantListening) return;
+      lastError = '';
+      try {
+        recognition.start();
+        setListeningUI(true);
+      } catch (err) {
+        retryCount += 1;
+        if (retryCount <= 4 && wantListening) {
+          restartTimer = setTimeout(() => startRecognitionSafe(0), 450 * retryCount);
+        } else {
+          stopSession();
+          showMsg('تعذر تشغيل المايك، جرّب الضغط مرة أخرى', true);
+        }
       }
+    };
+
+    if (delayMs > 0) {
+      restartTimer = setTimeout(runStart, delayMs);
+    } else {
+      runStart();
     }
   }
 
@@ -87,12 +103,14 @@
     }
 
     wantListening = true;
+    retryCount = 0;
     baseText = msgBox.value.trim();
     finalTranscript = '';
-    startRecognitionSafe();
+    startRecognitionSafe(180);
   });
 
   recognition.onresult = (event) => {
+    retryCount = 0;
     let interimTranscript = '';
 
     for (let i = event.resultIndex; i < event.results.length; i++) {
@@ -119,10 +137,10 @@
     } else if (lastError === 'audio-capture') {
       stopSession();
       showMsg('لا يوجد ميكروفون متاح على الجهاز', true);
-    } else if (lastError === 'no-speech') {
-      // طبيعي أثناء الصمت؛ سيُعاد التشغيل تلقائيًا عبر onend إذا ظل wantListening مفعّلًا
-    } else if (wantListening) {
-      showMsg('انقطع الاتصال مؤقتًا، جاري إعادة تشغيل المايك...', false);
+    } else if (lastError === 'no-speech' || lastError === 'aborted') {
+      // أخطاء عادية أثناء الصمت أو إعادة الجلسة؛ تُعالج في onend
+    } else if (!wantListening) {
+      showMsg('حدثت مشكلة أثناء التسجيل الصوتي', true);
     }
   };
 
@@ -137,11 +155,6 @@
       return;
     }
 
-    clearRestartTimer();
-    restartTimer = setTimeout(() => {
-      if (wantListening) {
-        startRecognitionSafe();
-      }
-    }, 200);
+    startRecognitionSafe(400);
   };
 })();
