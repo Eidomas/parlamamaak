@@ -27,12 +27,9 @@
     return;
   }
 
-  const recognition = new SpeechRecognition();
-  recognition.lang = 'ar-EG';
-  recognition.continuous = true;
-  recognition.interimResults = true;
-  recognition.maxAlternatives = 1;
+  const isAppleDevice = /iPhone|iPad|iPod|Macintosh/i.test(navigator.userAgent) && !/Chrome|CriOS/i.test(navigator.userAgent);
 
+  let recognition = null;
   let wantListening = false;
   let baseText = '';
   let finalTranscript = '';
@@ -54,17 +51,80 @@
     setHint(active ? 'جاري الاستماع... اتكلم أو اضغط للإيقاف' : 'اضغط وابدأ تكلم');
   }
 
-  function stopSession() {
+  function createRecognizer() {
+    const rec = new SpeechRecognition();
+    rec.lang = 'ar-EG';
+    rec.continuous = true;
+    rec.interimResults = true;
+    rec.maxAlternatives = 1;
+
+    rec.onresult = (event) => {
+      retryCount = 0;
+      let interimTranscript = '';
+
+      for (let i = event.resultIndex; i < event.results.length; i++) {
+        const piece = event.results[i][0].transcript.trim();
+        if (!piece) continue;
+
+        if (event.results[i].isFinal) {
+          finalTranscript = finalTranscript ? `${finalTranscript} ${piece}` : piece;
+        } else {
+          interimTranscript = interimTranscript ? `${interimTranscript} ${piece}` : piece;
+        }
+      }
+
+      const speechPart = [finalTranscript, interimTranscript].filter(Boolean).join(' ').trim();
+      msgBox.value = [baseText, speechPart].filter(Boolean).join(' ');
+    };
+
+    rec.onerror = (event) => {
+      lastError = event.error || '';
+
+      if (lastError === 'not-allowed' || lastError === 'service-not-allowed') {
+        stopSession(false);
+        showMsg('اسمح بالوصول للميكروفون من إعدادات المتصفح', true);
+      } else if (lastError === 'audio-capture') {
+        stopSession(false);
+        showMsg('لا يوجد ميكروفون متاح على الجهاز', true);
+      } else if (lastError === 'no-speech' || lastError === 'aborted') {
+        // أخطاء شائعة عند الصمت أو تبديل الجلسة ولا تستدعي إظهار خطأ للمستخدم
+      } else if (!wantListening) {
+        showMsg('حدثت مشكلة أثناء التسجيل الصوتي', true);
+      }
+    };
+
+    rec.onend = () => {
+      if (!wantListening) {
+        setListeningUI(false);
+        return;
+      }
+
+      if (lastError === 'not-allowed' || lastError === 'service-not-allowed' || lastError === 'audio-capture') {
+        stopSession(false);
+        return;
+      }
+
+      const delay = isAppleDevice ? 500 : 350;
+      startRecognitionSafe(delay);
+    };
+
+    return rec;
+  }
+
+  function stopSession(abortCurrent = true) {
     wantListening = false;
     retryCount = 0;
     clearRestartTimer();
     setListeningUI(false);
-    try {
-      recognition.abort();
-    } catch (e) {
+
+    if (recognition && abortCurrent) {
       try {
-        recognition.stop();
-      } catch (err) {}
+        recognition.abort();
+      } catch (e) {
+        try {
+          recognition.stop();
+        } catch (err) {}
+      }
     }
   }
 
@@ -75,15 +135,17 @@
     const runStart = () => {
       if (!wantListening) return;
       lastError = '';
+
       try {
+        recognition = createRecognizer();
         recognition.start();
         setListeningUI(true);
       } catch (err) {
         retryCount += 1;
         if (retryCount <= 4 && wantListening) {
-          restartTimer = setTimeout(() => startRecognitionSafe(0), 450 * retryCount);
+          restartTimer = setTimeout(() => startRecognitionSafe(0), 500 * retryCount);
         } else {
-          stopSession();
+          stopSession(false);
           showMsg('تعذر تشغيل المايك، جرّب الضغط مرة أخرى', true);
         }
       }
@@ -98,7 +160,7 @@
 
   micBtn.addEventListener('click', () => {
     if (wantListening) {
-      stopSession();
+      stopSession(true);
       return;
     }
 
@@ -106,55 +168,6 @@
     retryCount = 0;
     baseText = msgBox.value.trim();
     finalTranscript = '';
-    startRecognitionSafe(180);
+    startRecognitionSafe(isAppleDevice ? 350 : 150);
   });
-
-  recognition.onresult = (event) => {
-    retryCount = 0;
-    let interimTranscript = '';
-
-    for (let i = event.resultIndex; i < event.results.length; i++) {
-      const piece = event.results[i][0].transcript.trim();
-      if (!piece) continue;
-
-      if (event.results[i].isFinal) {
-        finalTranscript = finalTranscript ? `${finalTranscript} ${piece}` : piece;
-      } else {
-        interimTranscript = interimTranscript ? `${interimTranscript} ${piece}` : piece;
-      }
-    }
-
-    const speechPart = [finalTranscript, interimTranscript].filter(Boolean).join(' ').trim();
-    msgBox.value = [baseText, speechPart].filter(Boolean).join(' ');
-  };
-
-  recognition.onerror = (event) => {
-    lastError = event.error || '';
-
-    if (lastError === 'not-allowed' || lastError === 'service-not-allowed') {
-      stopSession();
-      showMsg('اسمح بالوصول للميكروفون من إعدادات المتصفح', true);
-    } else if (lastError === 'audio-capture') {
-      stopSession();
-      showMsg('لا يوجد ميكروفون متاح على الجهاز', true);
-    } else if (lastError === 'no-speech' || lastError === 'aborted') {
-      // أخطاء عادية أثناء الصمت أو إعادة الجلسة؛ تُعالج في onend
-    } else if (!wantListening) {
-      showMsg('حدثت مشكلة أثناء التسجيل الصوتي', true);
-    }
-  };
-
-  recognition.onend = () => {
-    if (!wantListening) {
-      setListeningUI(false);
-      return;
-    }
-
-    if (lastError === 'not-allowed' || lastError === 'service-not-allowed' || lastError === 'audio-capture') {
-      stopSession();
-      return;
-    }
-
-    startRecognitionSafe(400);
-  };
 })();
