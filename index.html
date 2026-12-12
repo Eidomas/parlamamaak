@@ -49,7 +49,11 @@
   input:focus { border-color: #ffd166; background: rgba(255,255,255,.16); }
   input::placeholder { color: rgba(255,255,255,.55); }
 
-  #category { width: 100%; max-width: 420px; margin-top: 10px; padding: 12px; border-radius: 12px; background: rgba(255,255,255,.08); color: #fff; border: 1px solid rgba(255,255,255,.15); font: inherit; outline: none; }
+  .member-actions { width: 100%; max-width: 420px; display: flex; justify-content: flex-end; margin-top: 6px; }
+  #clearMemberInfo { background: none; border: none; color: rgba(255,255,255,.72); font-size: .8rem; font-family: inherit; cursor: pointer; text-decoration: underline; }
+  #clearMemberInfo:hover { color: #ffd166; }
+
+  #category { width: 100%; max-width: 420px; margin-top: 8px; padding: 12px; border-radius: 12px; background: rgba(255,255,255,.08); color: #fff; border: 1px solid rgba(255,255,255,.15); font: inherit; outline: none; }
   #category:focus { border-color: #ffd166; background: rgba(255,255,255,.16); }
 
   #send { margin-top: 14px; width: 100%; max-width: 420px; padding: 14px; border: none; border-radius: 14px; background: linear-gradient(90deg, #06d6a0, #118ab2); color: #fff; font-size: 1.1rem; font-weight: 700; font-family: inherit; cursor: pointer; transition: transform .2s, box-shadow .2s; }
@@ -83,6 +87,7 @@
   body.show-requests #main > #hint,
   body.show-requests #main > #msg,
   body.show-requests #main > .row,
+  body.show-requests #main > .member-actions,
   body.show-requests #main > #category,
   body.show-requests #main > #send,
   body.show-requests #main > #myRequests,
@@ -161,6 +166,9 @@
     <input id="num" placeholder="رقم العضوية" inputmode="numeric" required>
     <input id="phone" placeholder="رقم التليفون" type="tel" inputmode="tel" required>
   </div>
+  <div class="member-actions">
+    <button type="button" id="clearMemberInfo">مسح بياناتي المحفوظة</button>
+  </div>
   <select id="category" required>
     <option value="" disabled selected style="color:#000;">نوع الشكوى</option>
     <option value="شكوى نشاط رياضي / لعبة" style="color:#000;">شكوى نشاط رياضي / لعبة</option>
@@ -208,6 +216,48 @@ function say(text, err) {
 
 $('toAbout').onclick = () => document.body.classList.add('show-about');
 $('toMain').onclick = () => document.body.classList.remove('show-about');
+
+// ===== حفظ بيانات العضو (الاسم - رقم العضوية - التليفون) =====
+const MEMBER_KEY = 'parlamanak_member_info_v1';
+
+function loadMemberInfo() {
+  try {
+    const raw = localStorage.getItem(MEMBER_KEY);
+    if (!raw) return;
+    const info = JSON.parse(raw);
+    if (!info || typeof info !== 'object') return;
+    if (info.name && !$('name').value.trim()) $('name').value = info.name;
+    if (info.member && !$('num').value.trim()) $('num').value = info.member;
+    if (info.phone && !$('phone').value.trim()) $('phone').value = info.phone;
+  } catch (e) {}
+}
+
+function saveMemberInfo() {
+  try {
+    const data = {
+      name: $('name').value.trim(),
+      member: $('num').value.trim(),
+      phone: $('phone').value.trim()
+    };
+    localStorage.setItem(MEMBER_KEY, JSON.stringify(data));
+  } catch (e) {}
+}
+
+function clearMemberInfo() {
+  try {
+    localStorage.removeItem(MEMBER_KEY);
+  } catch (e) {}
+  $('name').value = '';
+  $('num').value = '';
+  $('phone').value = '';
+  say('تم مسح بياناتك المحفوظة');
+}
+
+loadMemberInfo();
+$('name').addEventListener('input', saveMemberInfo);
+$('num').addEventListener('input', saveMemberInfo);
+$('phone').addEventListener('input', saveMemberInfo);
+$('clearMemberInfo').addEventListener('click', clearMemberInfo);
 
 // ===== سجل الطلبات على نفس الجهاز والمتصفح =====
 const REQUESTS_KEY = 'parlamanak_requests_v1';
@@ -329,6 +379,8 @@ $('send').onclick = async () => {
   if (!text) return say('اكتب أو سجّل شكواك الأول', true);
   if (ENDPOINT.startsWith('PUT_')) return say('لسه محتاج تحط رابط الإرسال في الكود', true);
 
+  saveMemberInfo();
+
   const btn = $('send');
   btn.disabled = true;
   btn.textContent = 'جاري الإرسال...';
@@ -373,9 +425,6 @@ $('send').onclick = async () => {
     );
 
     msg.value = '';
-    $('name').value = '';
-    $('num').value = '';
-    $('phone').value = '';
     $('category').value = '';
   } catch (e) {
     requestRecord.status = 'تعذر إكمال محاولة الإرسال — راجع الاتصال وحاول مرة أخرى';
