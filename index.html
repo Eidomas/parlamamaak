@@ -444,7 +444,16 @@
 </section>
 
 <script>
-const ENDPOINT = "https://script.google.com/macros/s/AKfycby8AOakvuFdn-NDvLjmlJzlSY4GXHFZ-S5Em0RdokhKQys3dxbWaaXD77b6A25ubos/exec";
+const ENCODED_ENDPOINT = "aHR0cHM6Ly9zY3JpcHQuZ29vZ2xlLmNvbS9tYWNyb3Mvcy9BS2Z5Y2J5OEFPYWt2dUZkbi1ORHZMam1sSnpsU1k0R1hIRlotUzVFbTBSZG9raEtReXMzZHhiV2FhWEQ3N2I2QTI1dWJvcy9leGVj";
+
+function getEndpoint() {
+  if (!ENCODED_ENDPOINT || ENCODED_ENDPOINT.startsWith("الصق_")) return "";
+  try {
+    return atob(ENCODED_ENDPOINT.trim());
+  } catch (e) {
+    return "";
+  }
+}
 
 const $ = id => document.getElementById(id);
 const mic = $('mic'), msg = $('msg'), hint = $('hint'), toast = $('toast');
@@ -616,7 +625,8 @@ $('send').onclick = async () => {
     return say('من فضلك اختر نوع الشكوى', true);
   }
   if (!text) return say('اكتب أو سجّل شكواك الأول', true);
-  if (ENDPOINT.startsWith('PUT_')) return say('لسه محتاج تحط رابط الإرسال في الكود', true);
+  const endpoint = getEndpoint();
+if (!endpoint) return say('لسه محتاج تحط رابط الإرسال في الكود', true);
 
   saveMemberInfo();
 
