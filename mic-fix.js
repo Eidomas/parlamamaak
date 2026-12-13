@@ -38,6 +38,7 @@
   let finalTranscript = '';
   let startTimer = null;
   let genId = 0;
+  let hasPrimedAudio = false;
 
   function clearStartTimer() {
     if (startTimer) {
@@ -54,8 +55,7 @@
     setHint(listening ? 'جاري الاستماع... اتكلم أو اضغط للإيقاف' : 'اضغط وابدأ تكلم');
   }
 
-  // ننسى الجلسة القديمة تمامًا ونفصل أحداثها
-  function forgetOldSession(rec) {
+  function releaseSession(rec) {
     if (!rec) return;
     rec.onstart = null;
     rec.onaudiostart = null;
@@ -75,17 +75,26 @@
     clearStartTimer();
     const old = activeRecognition;
     activeRecognition = null;
-    forgetOldSession(old);
+    releaseSession(old);
     setUI(false);
   }
 
-  function createFreshSession(myGen) {
+  async function primeMicOnce() {
+    if (hasPrimedAudio || !isAppleWebKit) return;
+    if (!navigator.mediaDevices || typeof navigator.mediaDevices.getUserMedia !== 'function') return;
+    hasPrimedAudio = true;
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      stream.getTracks().forEach((track) => track.stop());
+    } catch (e) {}
+  }
+
+  function launchInstance(myGen, attempt = 0) {
     if (myGen !== genId) return;
 
-    // تأكد من نسيان أي جلسة سابقة قبل إنشاء الجديدة
     const prev = activeRecognition;
     activeRecognition = null;
-    forgetOldSession(prev);
+    releaseSession(prev);
 
     const rec = new SpeechRecognition();
     rec.lang = 'ar-EG';
@@ -93,7 +102,8 @@
     rec.interimResults = true;
     rec.maxAlternatives = 1;
 
-    let hadError = false;
+    let gotResult = false;
+    let hadFatalError = false;
 
     rec.onstart = () => {
       if (myGen !== genId) return;
@@ -102,6 +112,7 @@
 
     rec.onresult = (event) => {
       if (myGen !== genId) return;
+      gotResult = true;
 
       let interim = '';
       for (let i = event.resultIndex; i < event.results.length; i++) {
@@ -126,14 +137,20 @@
         return;
       }
 
-      hadError = true;
-      hardStop();
-
       if (err === 'not-allowed' || err === 'service-not-allowed') {
+        hadFatalError = true;
+        hardStop();
         showMsg('اسمح بالوصول للميكروفون من إعدادات المتصفح', true);
       } else if (err === 'audio-capture') {
+        hadFatalError = true;
+        hardStop();
         showMsg('لا يوجد ميكروفون متاح على الجهاز', true);
+      } else if (isAppleWebKit && attempt < 2) {
+        const backoff = [450, 1200][attempt] || 1200;
+        startTimer = setTimeout(() => launchInstance(myGen, attempt + 1), backoff);
       } else {
+        hadFatalError = true;
+        hardStop();
         showMsg('حدثت مشكلة أثناء التسجيل الصوتي، اضغط المايك للمحاولة مرة أخرى', true);
       }
     };
@@ -141,25 +158,27 @@
     rec.onend = () => {
       if (myGen !== genId) return;
 
-      // ننسى الجلسة المنتهية تمامًا
       activeRecognition = null;
-      forgetOldSession(rec);
+      releaseSession(rec);
 
-      if (hadError) {
+      if (hadFatalError) {
         setUI(false);
         return;
       }
 
-      // على أجهزة Apple نرجع للحالة الجاهزة؛ ولو المستخدم ضغط تاني هيبدأ جلسة جديدة نظيفة
       if (isAppleWebKit) {
+        if (!gotResult && attempt < 2) {
+          const backoff = [500, 1300][attempt] || 1300;
+          startTimer = setTimeout(() => launchInstance(myGen, attempt + 1), backoff);
+          return;
+        }
         setUI(false);
         return;
       }
 
-      // على أندرويد/ديسكتوب لو الجلسة قفلت لوحدها نبدأ جلسة جديدة بعد مهلة بسيطة
       startTimer = setTimeout(() => {
         if (myGen === genId) {
-          createFreshSession(myGen);
+          launchInstance(myGen, 0);
         }
       }, 300);
     };
@@ -171,12 +190,17 @@
       setUI(true);
     } catch (e) {
       if (myGen !== genId) return;
+      if (isAppleWebKit && attempt < 2) {
+        const backoff = [500, 1300][attempt] || 1300;
+        startTimer = setTimeout(() => launchInstance(myGen, attempt + 1), backoff);
+        return;
+      }
       hardStop();
-      showMsg('تعذر بدء جلسة جديدة، اضغط المايك مرة أخرى', true);
+      showMsg('تعذر تشغيل المايك، جرّب الضغط مرة أخرى', true);
     }
   }
 
-  micBtn.addEventListener('click', () => {
+  micBtn.addEventListener('click', async () => {
     if (isListening || startTimer) {
       hardStop();
       return;
@@ -187,14 +211,17 @@
     baseText = msgBox.value.trim();
     finalTranscript = '';
 
-    // ننسى أي جلسة سابقة وننتظر مهلة قصيرة على iOS قبل بدء جلسة جديدة بالكامل
     const old = activeRecognition;
     activeRecognition = null;
-    forgetOldSession(old);
+    releaseSession(old);
     setUI(true);
 
+    if (isAppleWebKit && myGen > 1) {
+      await primeMicOnce();
+    }
+
     startTimer = setTimeout(() => {
-      createFreshSession(myGen);
-    }, isAppleWebKit ? 450 : 100);
+      launchInstance(myGen, 0);
+    }, isAppleWebKit ? 400 : 100);
   });
 })();
