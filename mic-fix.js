@@ -5,8 +5,6 @@
   const hintEl = document.getElementById('hint');
 
   if (!micBtn || !msgBox) return;
-
-  // منع تركيب السكربت أكثر من مرة لو تم تضمينه مرتين في HTML
   if (window.__parlamaMicFixLoaded) return;
   window.__parlamaMicFixLoaded = true;
 
@@ -41,18 +39,17 @@
   let baseText = '';
   let finalTranscript = '';
   let restartTimer = null;
-  let noAudioGuardTimer = null;
+  let silentRecoveryTimer = null;
   let genId = 0;
-  let primedOnce = false;
 
   function clearAllTimers() {
     if (restartTimer) {
       clearTimeout(restartTimer);
       restartTimer = null;
     }
-    if (noAudioGuardTimer) {
-      clearTimeout(noAudioGuardTimer);
-      noAudioGuardTimer = null;
+    if (silentRecoveryTimer) {
+      clearTimeout(silentRecoveryTimer);
+      silentRecoveryTimer = null;
     }
   }
 
@@ -64,7 +61,7 @@
     setHint(listening ? 'جاري الاستماع... اتكلم أو اضغط للإيقاف' : 'اضغط وابدأ تكلم');
   }
 
-  function releaseInstance(rec) {
+  function detachInstance(rec) {
     if (!rec) return;
     rec.onstart = null;
     rec.onaudiostart = null;
@@ -84,27 +81,16 @@
     clearAllTimers();
     const old = activeRecognition;
     activeRecognition = null;
-    releaseInstance(old);
+    detachInstance(old);
     setUI(false);
   }
 
-  // تنشيط سريع لقناة الميكروفون على iOS عند الحاجة لتفادي الجلسة الصامتة العالقة
-  async function nudgeAudioSessionOnIOS() {
-    if (!isAppleWebKit || primedOnce) return;
-    if (!navigator.mediaDevices || typeof navigator.mediaDevices.getUserMedia !== 'function') return;
-    primedOnce = true;
-    try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      stream.getTracks().forEach((t) => t.stop());
-    } catch (e) {}
-  }
-
-  function startFreshSession(myGen, allowRecover = true) {
+  function startFreshSession(myGen, allowSilentRecovery = true) {
     if (myGen !== genId) return;
 
     const prev = activeRecognition;
     activeRecognition = null;
-    releaseInstance(prev);
+    detachInstance(prev);
 
     const rec = new SpeechRecognition();
     rec.lang = 'ar-EG';
@@ -112,14 +98,14 @@
     rec.interimResults = true;
     rec.maxAlternatives = 1;
 
-    let gotAudioOrText = false;
+    let gotAnySpeech = false;
     let fatalError = false;
 
-    const markLive = () => {
-      gotAudioOrText = true;
-      if (noAudioGuardTimer) {
-        clearTimeout(noAudioGuardTimer);
-        noAudioGuardTimer = null;
+    const noteSpeechActivity = () => {
+      gotAnySpeech = true;
+      if (silentRecoveryTimer) {
+        clearTimeout(silentRecoveryTimer);
+        silentRecoveryTimer = null;
       }
     };
 
@@ -127,33 +113,23 @@
       if (myGen !== genId) return;
       setUI(true);
 
-      // لو بدأ على iOS ولم يلتقط صوتًا أو نتيجة خلال 4 ثواني بعد جلسة سابقة، نعيد تهيئته مرة واحدة
-      if (isAppleWebKit && allowRecover) {
-        noAudioGuardTimer = setTimeout(async () => {
-          if (myGen !== genId || !isListening || gotAudioOrText) return;
-          releaseInstance(rec);
-          activeRecognition = null;
-          await nudgeAudioSessionOnIOS();
-          if (myGen === genId && isListening) {
-            startFreshSession(myGen, false);
-          }
-        }, 4000);
+      // إذا علّق Safari بدون التقاط صوت أو نتيجة بعد بدء الجلسة، نجرب إعادة تهيئة واحدة هادئة
+      if (isAppleWebKit && allowSilentRecovery) {
+        silentRecoveryTimer = setTimeout(() => {
+          if (myGen !== genId || !isListening || gotAnySpeech) return;
+          startFreshSession(myGen, false);
+        }, 4500);
       }
-    };
-
-    rec.onaudiostart = () => {
-      if (myGen !== genId) return;
-      markLive();
     };
 
     rec.onspeechstart = () => {
       if (myGen !== genId) return;
-      markLive();
+      noteSpeechActivity();
     };
 
     rec.onresult = (event) => {
       if (myGen !== genId) return;
-      markLive();
+      noteSpeechActivity();
 
       let interim = '';
       for (let i = event.resultIndex; i < event.results.length; i++) {
@@ -192,13 +168,13 @@
 
     rec.onend = () => {
       if (myGen !== genId) return;
-      if (noAudioGuardTimer) {
-        clearTimeout(noAudioGuardTimer);
-        noAudioGuardTimer = null;
+      if (silentRecoveryTimer) {
+        clearTimeout(silentRecoveryTimer);
+        silentRecoveryTimer = null;
       }
 
       activeRecognition = null;
-      releaseInstance(rec);
+      detachInstance(rec);
 
       if (fatalError || isAppleWebKit) {
         setUI(false);
