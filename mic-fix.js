@@ -55,7 +55,7 @@
     setHint(active ? 'جاري الاستماع... اتكلم أو اضغط للإيقاف' : 'اضغط وابدأ تكلم');
   }
 
-  function destroyRecognizer(rec) {
+  function releaseRecognizer(rec) {
     if (!rec) return;
     rec.onstart = null;
     rec.onaudiostart = null;
@@ -63,8 +63,9 @@
     rec.onresult = null;
     rec.onerror = null;
     rec.onend = null;
-    try { rec.abort(); } catch (e) {}
-    try { rec.stop(); } catch (e) {}
+    try {
+      if (typeof rec.stop === 'function') rec.stop();
+    } catch (e) {}
   }
 
   function stopSession(byUser = true) {
@@ -76,7 +77,7 @@
 
     const current = recognition;
     recognition = null;
-    destroyRecognizer(current);
+    releaseRecognizer(current);
   }
 
   function startSession(delayMs = 0) {
@@ -92,7 +93,7 @@
 
       const prev = recognition;
       recognition = null;
-      destroyRecognizer(prev);
+      releaseRecognizer(prev);
 
       const rec = new SpeechRecognition();
       rec.lang = 'ar-EG';
@@ -135,7 +136,7 @@
           stopSession(false);
           showMsg('لا يوجد ميكروفون متاح على الجهاز', true);
         } else if (lastError === 'no-speech' || lastError === 'aborted') {
-          // تجاهل الأخطاء العادية أثناء الصمت أو تبديل الجلسة
+          // أخطاء عادية أثناء الصمت أو انتهاء الجلسة
         } else if (!wantListening) {
           showMsg('حدثت مشكلة أثناء التسجيل الصوتي', true);
         }
@@ -193,9 +194,8 @@
       return;
     }
 
-    // حفظ ما كُتب قبل هذه الجلسة وإعادة ضبط الجمل الجديدة
     baseText = msgBox.value.trim();
     finalTranscript = '';
-    startSession(isAppleWebKit ? 500 : 120);
+    startSession(isAppleWebKit ? 600 : 120);
   });
 })();
