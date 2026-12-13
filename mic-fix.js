@@ -20,6 +20,249 @@
     }
   }
 
+  // ===== الآيفون / الآيباد فقط: تسجيل صوتي + تحويل عبر Groq من خلال Apps Script =====
+  const GROQ_GAS_URL = "https://script.google.com/macros/s/AKfycbwBIAaIpVKO-itgZHwTKu7fSMfqEE3cmyONTcYr_oGqb2AmJZaO4v4OaVUIErUT2RE/exec";
+  const GROQ_GAS_TOKEN = "PARLAMANAK_CLUB_2026";
+  const MAX_RECORD_MS = 60000; // 60 ثانية كحد أقصى لتقليل الاستهلاك وسرعة الرفع
+
+  const uaText = navigator.userAgent || '';
+  const isIOSDevice =
+    /iPhone|iPad|iPod/i.test(uaText) ||
+    (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+
+  if (isIOSDevice) {
+    const sendBtn = document.getElementById('send');
+    let recorder = null;
+    let stream = null;
+    let isRecording = false;
+    let isBusy = false;
+    let maxTimer = null;
+    let stopGuardTimer = null;
+
+    const styleEl = document.createElement('style');
+    styleEl.textContent = '#mic:disabled { opacity: .5; }';
+    document.head.appendChild(styleEl);
+
+    function updateIOSUI(customHint) {
+      micBtn.classList.toggle('listening', isRecording);
+      document.body.classList.toggle('is-listening', isRecording);
+      micBtn.setAttribute('aria-label', isRecording ? 'إيقاف التسجيل' : 'ابدأ التسجيل');
+      setHint(
+        customHint ||
+          (isRecording ? 'جاري التسجيل... اضغط المايك تاني للإيقاف' : 'اضغط وابدأ تكلم')
+      );
+    }
+
+    function releaseMicStream() {
+      if (maxTimer) {
+        clearTimeout(maxTimer);
+        maxTimer = null;
+      }
+      if (stream) {
+        stream.getTracks().forEach(track => {
+          try {
+            track.stop();
+          } catch (e) {}
+        });
+        stream = null;
+      }
+      recorder = null;
+    }
+
+    function resetBusyState(noteText) {
+      if (stopGuardTimer) {
+        clearTimeout(stopGuardTimer);
+        stopGuardTimer = null;
+      }
+      isBusy = false;
+      micBtn.disabled = false;
+      if (sendBtn) sendBtn.disabled = false;
+      updateIOSUI(noteText || '');
+    }
+
+    function blobToBase64(blob) {
+      return new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => {
+          const result = String(reader.result || '');
+          const base64Part = result.includes(',') ? result.split(',')[1] : '';
+          resolve(base64Part);
+        };
+        reader.onerror = () => reject(reader.error || new Error('read_error'));
+        reader.readAsDataURL(blob);
+      });
+    }
+
+    async function transcribeWithGroq(audioBlob) {
+      updateIOSUI('جاري تحويل صوتك لكلام...');
+      let nextNote = '';
+
+      try {
+        if (!audioBlob || audioBlob.size < 1000) {
+          throw new Error('short_audio');
+        }
+
+        const audioBase64 = await blobToBase64(audioBlob);
+        if (!audioBase64) {
+          throw new Error('empty_base64');
+        }
+
+        const response = await fetch(GROQ_GAS_URL, {
+          method: 'POST',
+          headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+          body: JSON.stringify({
+            action: 'transcribe',
+            token: GROQ_GAS_TOKEN,
+            mimeType: audioBlob.type || 'audio/mp4',
+            audioBase64: audioBase64
+          })
+        });
+
+        const data = await response.json();
+        if (!data || !data.ok) {
+          throw new Error((data && data.error) || 'transcribe_failed');
+        }
+
+        const transcript = String(data.text || '').trim();
+        if (transcript) {
+          msgBox.value = [msgBox.value.trim(), transcript].filter(Boolean).join(' ');
+          nextNote = 'راجع الكلام وبعدين دوس إرسال';
+        } else {
+          nextNote = 'لم يتضح الصوت، جرّب التسجيل مرة أخرى';
+        }
+      } catch (err) {
+        showMsg('تعذر تحويل الصوت، جرّب تاني أو اكتب شكواك مباشرة', true);
+      }
+
+      resetBusyState(nextNote);
+    }
+
+    async function startRecording() {
+      if (isBusy || isRecording) return;
+
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia || !window.MediaRecorder) {
+        showMsg('التسجيل الصوتي غير مدعوم هنا، افتح الصفحة في Safari أو اكتب شكواك', true);
+        return;
+      }
+
+      isBusy = true;
+      if (sendBtn) sendBtn.disabled = true;
+      micBtn.disabled = true;
+      updateIOSUI('جاري تشغيل المايك...');
+
+      try {
+        stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        const chunks = [];
+        const preferredTypes = ['audio/mp4', 'audio/webm'];
+        const chosenMime =
+          preferredTypes.find(t => typeof MediaRecorder.isTypeSupported === 'function' && MediaRecorder.isTypeSupported(t)) || '';
+
+        const rec = chosenMime
+          ? new MediaRecorder(stream, { mimeType: chosenMime })
+          : new MediaRecorder(stream);
+
+        rec.ondataavailable = event => {
+          if (event.data && event.data.size > 0) {
+            chunks.push(event.data);
+          }
+        };
+
+        rec.onstop = () => {
+          if (stopGuardTimer) {
+            clearTimeout(stopGuardTimer);
+            stopGuardTimer = null;
+          }
+          const finalMime = rec.mimeType || chosenMime || 'audio/mp4';
+          releaseMicStream();
+          const audioBlob = new Blob(chunks, { type: finalMime });
+          transcribeWithGroq(audioBlob);
+        };
+
+        rec.onerror = () => {
+          releaseMicStream();
+          isRecording = false;
+          resetBusyState('');
+          showMsg('حدثت مشكلة أثناء التسجيل، جرّب مرة أخرى', true);
+        };
+
+        rec.start();
+        recorder = rec;
+        isRecording = true;
+        isBusy = false;
+        micBtn.disabled = false;
+        updateIOSUI();
+
+        maxTimer = setTimeout(() => {
+          if (isRecording) {
+            stopRecording();
+          }
+        }, MAX_RECORD_MS);
+      } catch (err) {
+        releaseMicStream();
+        isRecording = false;
+        resetBusyState('');
+        if (err && err.name === 'NotAllowedError') {
+          showMsg('اسمح بالوصول للميكروفون من إعدادات Safari', true);
+        } else {
+          showMsg('تعذر تشغيل المايك، تأكد من صلاحية الميكروفون وجرّب تاني', true);
+        }
+      }
+    }
+
+    function stopRecording() {
+      if (!isRecording) return;
+      isRecording = false;
+      isBusy = true;
+      micBtn.disabled = true;
+      if (sendBtn) sendBtn.disabled = true;
+
+      if (maxTimer) {
+        clearTimeout(maxTimer);
+        maxTimer = null;
+      }
+
+      updateIOSUI('ثانية واحدة جاري معالجة الصوت...');
+
+      const currentRecorder = recorder;
+      if (currentRecorder && currentRecorder.state === 'recording') {
+        stopGuardTimer = setTimeout(() => {
+          releaseMicStream();
+          resetBusyState('');
+          showMsg('انتهت مهلة إيقاف التسجيل، جرّب مرة أخرى', true);
+        }, 4000);
+
+        try {
+          currentRecorder.stop();
+        } catch (e) {
+          releaseMicStream();
+          resetBusyState('');
+        }
+      } else {
+        releaseMicStream();
+        resetBusyState('');
+      }
+    }
+
+    micBtn.addEventListener('click', () => {
+      if (isBusy) return;
+      if (isRecording) {
+        stopRecording();
+      } else {
+        startRecording();
+      }
+    });
+
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden && isRecording) {
+        stopRecording();
+      }
+    });
+
+    updateIOSUI('');
+    return;
+  }
+
+  // ===== أندرويد / كمبيوتر / متصفحات أخرى: SpeechRecognition الأصلي كما هو =====
   if (!SpeechRecognition) {
     setHint('المتصفح لا يدعم الإملاء الصوتي، يمكنك كتابة شكواك مباشرة');
     micBtn.addEventListener('click', () => {
@@ -92,7 +335,6 @@
       activeRecognition = null;
       detachInstance(prev);
 
-      // نثبّت النص السابق كقاعدة قبل بدء أي جلسة جديدة لتجنب التكرار
       baseText = msgBox.value.trim();
       sessionFinal = '';
 
@@ -136,7 +378,6 @@
         const spoken = [sessionFinal, interim].filter(Boolean).join(' ').trim();
         msgBox.value = [baseText, spoken].filter(Boolean).join(' ');
 
-        // على iOS/Safari بعد اكتمال جملة نهائية نجدد الجلسة بمهلة قصيرة إذا كان المستخدم لا يزال في وضع الاستماع
         if (isAppleWebKit && gotFinalOnIOS && isListening) {
           const currentRec = rec;
           activeRecognition = null;
