@@ -41,19 +41,28 @@
     50% { transform: translateY(-24px); }
   }
 
-  .screen {
+      .screen {
     position: fixed;
     inset: 0;
+    left: 0;
+    right: 0;
+    width: 100%;
+    max-width: 100vw;
+    min-height: 100dvh;
     z-index: 1;
     display: flex;
     flex-direction: column;
     align-items: center;
     justify-content: safe center;
+    overflow-x: hidden;
     overflow-y: auto;
     -webkit-overflow-scrolling: touch;
     padding: max(18px, env(safe-area-inset-top)) 18px max(24px, env(safe-area-inset-bottom));
     text-align: center;
     transition: transform .55s cubic-bezier(.7,0,.2,1), opacity .45s;
+  }
+    textarea, input, #category {
+    font-size: 16px;
   }
 
   #about {
@@ -456,6 +465,29 @@ function getEndpoint() {
 }
 
 const $ = id => document.getElementById(id);
+(() => {
+  const isAppleTouch =
+    /iPhone|iPad|iPod/i.test(navigator.userAgent || '') ||
+    (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  if (!isAppleTouch) return;
+
+  const vp = document.querySelector('meta[name="viewport"]');
+  if (!vp) return;
+  const baseContent = vp.getAttribute('content') || 'width=device-width, initial-scale=1, viewport-fit=cover';
+
+  document.addEventListener('focusout', e => {
+    const t = e.target;
+    if (!t || !/INPUT|TEXTAREA|SELECT/.test(t.tagName)) return;
+    setTimeout(() => {
+      vp.setAttribute('content', `${baseContent}, maximum-scale=1`);
+      requestAnimationFrame(() => {
+        setTimeout(() => {
+          vp.setAttribute('content', `${baseContent}, maximum-scale=5`);
+        }, 120);
+      });
+    }, 80);
+  });
+})();
 const mic = $('mic'), msg = $('msg'), hint = $('hint'), toast = $('toast');
 
 function say(text, err) {
