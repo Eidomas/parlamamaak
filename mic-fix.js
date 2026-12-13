@@ -38,7 +38,6 @@
   let finalTranscript = '';
   let startTimer = null;
   let genId = 0;
-  let hasPrimedAudio = false;
 
   function clearStartTimer() {
     if (startTimer) {
@@ -79,17 +78,7 @@
     setUI(false);
   }
 
-  async function primeMicOnce() {
-    if (hasPrimedAudio || !isAppleWebKit) return;
-    if (!navigator.mediaDevices || typeof navigator.mediaDevices.getUserMedia !== 'function') return;
-    hasPrimedAudio = true;
-    try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      stream.getTracks().forEach((track) => track.stop());
-    } catch (e) {}
-  }
-
-  function launchInstance(myGen, attempt = 0) {
+  function launchInstance(myGen) {
     if (myGen !== genId) return;
 
     const prev = activeRecognition;
@@ -102,7 +91,6 @@
     rec.interimResults = true;
     rec.maxAlternatives = 1;
 
-    let gotResult = false;
     let hadFatalError = false;
 
     rec.onstart = () => {
@@ -112,7 +100,6 @@
 
     rec.onresult = (event) => {
       if (myGen !== genId) return;
-      gotResult = true;
 
       let interim = '';
       for (let i = event.resultIndex; i < event.results.length; i++) {
@@ -137,20 +124,14 @@
         return;
       }
 
+      hadFatalError = true;
+      hardStop();
+
       if (err === 'not-allowed' || err === 'service-not-allowed') {
-        hadFatalError = true;
-        hardStop();
         showMsg('اسمح بالوصول للميكروفون من إعدادات المتصفح', true);
       } else if (err === 'audio-capture') {
-        hadFatalError = true;
-        hardStop();
         showMsg('لا يوجد ميكروفون متاح على الجهاز', true);
-      } else if (isAppleWebKit && attempt < 2) {
-        const backoff = [450, 1200][attempt] || 1200;
-        startTimer = setTimeout(() => launchInstance(myGen, attempt + 1), backoff);
       } else {
-        hadFatalError = true;
-        hardStop();
         showMsg('حدثت مشكلة أثناء التسجيل الصوتي، اضغط المايك للمحاولة مرة أخرى', true);
       }
     };
@@ -161,24 +142,14 @@
       activeRecognition = null;
       releaseSession(rec);
 
-      if (hadFatalError) {
-        setUI(false);
-        return;
-      }
-
-      if (isAppleWebKit) {
-        if (!gotResult && attempt < 2) {
-          const backoff = [500, 1300][attempt] || 1300;
-          startTimer = setTimeout(() => launchInstance(myGen, attempt + 1), backoff);
-          return;
-        }
+      if (hadFatalError || isAppleWebKit) {
         setUI(false);
         return;
       }
 
       startTimer = setTimeout(() => {
         if (myGen === genId) {
-          launchInstance(myGen, 0);
+          launchInstance(myGen);
         }
       }, 300);
     };
@@ -190,17 +161,12 @@
       setUI(true);
     } catch (e) {
       if (myGen !== genId) return;
-      if (isAppleWebKit && attempt < 2) {
-        const backoff = [500, 1300][attempt] || 1300;
-        startTimer = setTimeout(() => launchInstance(myGen, attempt + 1), backoff);
-        return;
-      }
       hardStop();
       showMsg('تعذر تشغيل المايك، جرّب الضغط مرة أخرى', true);
     }
   }
 
-  micBtn.addEventListener('click', async () => {
+  micBtn.addEventListener('click', () => {
     if (isListening || startTimer) {
       hardStop();
       return;
@@ -216,12 +182,8 @@
     releaseSession(old);
     setUI(true);
 
-    if (isAppleWebKit && myGen > 1) {
-      await primeMicOnce();
-    }
-
     startTimer = setTimeout(() => {
-      launchInstance(myGen, 0);
-    }, isAppleWebKit ? 400 : 100);
+      launchInstance(myGen);
+    }, isAppleWebKit ? 300 : 100);
   });
 })();
