@@ -650,7 +650,7 @@ if (!endpoint) return say('لسه محتاج تحط رابط الإرسال في
   updateRequestCount();
 
   try {
-    await fetch(ENDPOINT, {
+    await fetch(endpoint, {
       method: 'POST',
       mode: 'no-cors',
       headers: { 'Content-Type': 'text/plain;charset=utf-8' },
