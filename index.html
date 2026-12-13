@@ -407,7 +407,7 @@
   <div class="row">
     <input id="name" placeholder="الاسم" required>
     <input id="num" placeholder="رقم العضوية" inputmode="numeric" required>
-    <input id="phone" placeholder="رقم التليفون" type="tel" inputmode="tel" required>
+    <input id="phone" placeholder="رقم التليفون" type="tel" inputmode="numeric" maxlength="11" pattern="[0-9]{10,11}" required>
   </div>
   <div class="member-actions">
     <button type="button" id="clearMemberInfo">مسح بياناتي المحفوظة</button>
