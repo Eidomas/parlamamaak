@@ -34,22 +34,25 @@
   const isSafari = /Safari/i.test(ua) && !/Chrome|CriOS|FxiOS|EdgiOS/i.test(ua);
   const isAppleWebKit = isIOS || isSafari;
 
+  const IOS_BACKOFFS = [300, 1000, 2000, 3500];
+
   let activeRecognition = null;
   let isListening = false;
   let baseText = '';
   let finalTranscript = '';
-  let restartTimer = null;
-  let silentRecoveryTimer = null;
+  let retryTimer = null;
+  let silentWatchTimer = null;
   let genId = 0;
+  let primedOnce = false;
 
-  function clearAllTimers() {
-    if (restartTimer) {
-      clearTimeout(restartTimer);
-      restartTimer = null;
+  function clearTimers() {
+    if (retryTimer) {
+      clearTimeout(retryTimer);
+      retryTimer = null;
     }
-    if (silentRecoveryTimer) {
-      clearTimeout(silentRecoveryTimer);
-      silentRecoveryTimer = null;
+    if (silentWatchTimer) {
+      clearTimeout(silentWatchTimer);
+      silentWatchTimer = null;
     }
   }
 
@@ -78,14 +81,41 @@
 
   function stopHard() {
     genId += 1;
-    clearAllTimers();
+    clearTimers();
     const old = activeRecognition;
     activeRecognition = null;
     detachInstance(old);
     setUI(false);
   }
 
-  function startFreshSession(myGen, allowSilentRecovery = true) {
+  // تهيئة الميكروفون مرة واحدة فقط قبل أول محاولة على iOS/Safari
+  async function primeOnceBeforeFirstAttempt() {
+    if (!isAppleWebKit || primedOnce) return;
+    if (!navigator.mediaDevices || typeof navigator.mediaDevices.getUserMedia !== 'function') return;
+    primedOnce = true;
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      stream.getTracks().forEach((track) => track.stop());
+    } catch (e) {}
+  }
+
+  function scheduleIosRetry(myGen, retryIndex) {
+    if (!isAppleWebKit || myGen !== genId || !isListening) return;
+    if (retryIndex >= IOS_BACKOFFS.length) {
+      stopHard();
+      return;
+    }
+
+    const delay = IOS_BACKOFFS[retryIndex];
+    if (retryTimer) clearTimeout(retryTimer);
+    retryTimer = setTimeout(() => {
+      if (myGen === genId && isListening) {
+        launchAttempt(myGen, retryIndex + 1);
+      }
+    }, delay);
+  }
+
+  function launchAttempt(myGen, retryIndex = 0) {
     if (myGen !== genId) return;
 
     const prev = activeRecognition;
@@ -101,11 +131,11 @@
     let gotAnySpeech = false;
     let fatalError = false;
 
-    const noteSpeechActivity = () => {
+    const markLive = () => {
       gotAnySpeech = true;
-      if (silentRecoveryTimer) {
-        clearTimeout(silentRecoveryTimer);
-        silentRecoveryTimer = null;
+      if (silentWatchTimer) {
+        clearTimeout(silentWatchTimer);
+        silentWatchTimer = null;
       }
     };
 
@@ -113,23 +143,24 @@
       if (myGen !== genId) return;
       setUI(true);
 
-      // إذا علّق Safari بدون التقاط صوت أو نتيجة بعد بدء الجلسة، نجرب إعادة تهيئة واحدة هادئة
-      if (isAppleWebKit && allowSilentRecovery) {
-        silentRecoveryTimer = setTimeout(() => {
+      // لو بدأ على iOS ولم يلتقط أي صوت أو نتيجة خلال 4 ثواني نجرب إعادة المحاولة المتدرجة
+      if (isAppleWebKit) {
+        if (silentWatchTimer) clearTimeout(silentWatchTimer);
+        silentWatchTimer = setTimeout(() => {
           if (myGen !== genId || !isListening || gotAnySpeech) return;
-          startFreshSession(myGen, false);
-        }, 4500);
+          scheduleIosRetry(myGen, retryIndex);
+        }, 4000);
       }
     };
 
     rec.onspeechstart = () => {
       if (myGen !== genId) return;
-      noteSpeechActivity();
+      markLive();
     };
 
     rec.onresult = (event) => {
       if (myGen !== genId) return;
-      noteSpeechActivity();
+      markLive();
 
       let interim = '';
       for (let i = event.resultIndex; i < event.results.length; i++) {
@@ -154,36 +185,59 @@
         return;
       }
 
+      if (err === 'not-allowed' || err === 'service-not-allowed') {
+        fatalError = true;
+        stopHard();
+        showMsg('اسمح بالوصول للميكروفون من إعدادات المتصفح', true);
+        return;
+      }
+
+      if (err === 'audio-capture') {
+        fatalError = true;
+        stopHard();
+        showMsg('لا يوجد ميكروفون متاح على الجهاز', true);
+        return;
+      }
+
+      if (isAppleWebKit) {
+        scheduleIosRetry(myGen, retryIndex);
+        return;
+      }
+
       fatalError = true;
       stopHard();
-
-      if (err === 'not-allowed' || err === 'service-not-allowed') {
-        showMsg('اسمح بالوصول للميكروفون من إعدادات المتصفح', true);
-      } else if (err === 'audio-capture') {
-        showMsg('لا يوجد ميكروفون متاح على الجهاز', true);
-      } else {
-        showMsg('حدثت مشكلة أثناء التسجيل الصوتي، اضغط المايك للمحاولة مرة أخرى', true);
-      }
+      showMsg('حدثت مشكلة أثناء التسجيل الصوتي، اضغط المايك للمحاولة مرة أخرى', true);
     };
 
     rec.onend = () => {
       if (myGen !== genId) return;
-      if (silentRecoveryTimer) {
-        clearTimeout(silentRecoveryTimer);
-        silentRecoveryTimer = null;
+      if (silentWatchTimer) {
+        clearTimeout(silentWatchTimer);
+        silentWatchTimer = null;
       }
 
       activeRecognition = null;
       detachInstance(rec);
 
-      if (fatalError || isAppleWebKit) {
+      if (fatalError) {
         setUI(false);
         return;
       }
 
-      restartTimer = setTimeout(() => {
-        if (myGen === genId) {
-          startFreshSession(myGen, true);
+      if (isAppleWebKit) {
+        // لو قفل بعد سكات أو بدون التقاط صوت بعد ضغطة جديدة، نجرب الإعادة المتدرجة
+        if (!gotAnySpeech && isListening) {
+          scheduleIosRetry(myGen, retryIndex);
+        } else {
+          isListening = false;
+          setUI(false);
+        }
+        return;
+      }
+
+      retryTimer = setTimeout(() => {
+        if (myGen === genId && isListening) {
+          launchAttempt(myGen, 0);
         }
       }, 300);
     };
@@ -195,13 +249,17 @@
       setUI(true);
     } catch (e) {
       if (myGen !== genId) return;
+      if (isAppleWebKit) {
+        scheduleIosRetry(myGen, retryIndex);
+        return;
+      }
       stopHard();
       showMsg('تعذر تشغيل المايك، جرّب الضغط مرة أخرى', true);
     }
   }
 
-  micBtn.addEventListener('click', () => {
-    if (isListening || restartTimer) {
+  micBtn.addEventListener('click', async () => {
+    if (isListening || retryTimer) {
       stopHard();
       return;
     }
@@ -210,8 +268,12 @@
     const myGen = genId;
     baseText = msgBox.value.trim();
     finalTranscript = '';
-    clearAllTimers();
+    clearTimers();
+    setUI(true);
 
-    startFreshSession(myGen, true);
+    await primeOnceBeforeFirstAttempt();
+    if (myGen !== genId) return;
+
+    launchAttempt(myGen, 0);
   });
 })();
