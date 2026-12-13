@@ -30,12 +30,11 @@
   const ua = navigator.userAgent || '';
   const isIOS = /iPhone|iPad|iPod/i.test(ua);
   const isSafari = /Safari/i.test(ua) && !/Chrome|CriOS|FxiOS|EdgiOS/i.test(ua);
-  const avoidAutoRestart = isIOS || isSafari;
+  const isAppleWebKit = isIOS || isSafari;
 
   let recognition = null;
   let wantListening = false;
   let manualStopping = false;
-  let isStarting = false;
   let baseText = '';
   let finalTranscript = '';
   let restartTimer = null;
@@ -56,38 +55,32 @@
     setHint(active ? 'جاري الاستماع... اتكلم أو اضغط للإيقاف' : 'اضغط وابدأ تكلم');
   }
 
-  function closeRecognizer(rec, useAbort = false) {
+  function destroyRecognizer(rec) {
     if (!rec) return;
     rec.onstart = null;
+    rec.onaudiostart = null;
+    rec.onspeechstart = null;
     rec.onresult = null;
     rec.onerror = null;
     rec.onend = null;
-    try {
-      if (useAbort && typeof rec.abort === 'function') {
-        rec.abort();
-      } else if (typeof rec.stop === 'function') {
-        rec.stop();
-      }
-    } catch (e) {}
+    try { rec.abort(); } catch (e) {}
+    try { rec.stop(); } catch (e) {}
   }
 
   function stopSession(byUser = true) {
     sessionToken += 1;
     wantListening = false;
     manualStopping = Boolean(byUser);
-    isStarting = false;
     clearRestartTimer();
     setListeningUI(false);
 
     const current = recognition;
     recognition = null;
-    closeRecognizer(current, avoidAutoRestart);
+    destroyRecognizer(current);
   }
 
   function startSession(delayMs = 0) {
     clearRestartTimer();
-    if (isStarting) return;
-
     sessionToken += 1;
     const token = sessionToken;
     wantListening = true;
@@ -95,31 +88,25 @@
     lastError = '';
 
     const run = () => {
-      if (!wantListening || token !== sessionToken) {
-        isStarting = false;
-        return;
-      }
+      if (!wantListening || token !== sessionToken) return;
 
-      isStarting = true;
       const prev = recognition;
       recognition = null;
-      closeRecognizer(prev, false);
+      destroyRecognizer(prev);
 
       const rec = new SpeechRecognition();
       rec.lang = 'ar-EG';
-      rec.continuous = !avoidAutoRestart;
+      rec.continuous = !isAppleWebKit;
       rec.interimResults = true;
       rec.maxAlternatives = 1;
 
       rec.onstart = () => {
-        if (token !== sessionToken || !wantListening) return;
-        isStarting = false;
+        if (!wantListening || token !== sessionToken) return;
         setListeningUI(true);
       };
 
       rec.onresult = (event) => {
-        if (token !== sessionToken || !wantListening) return;
-        isStarting = false;
+        if (!wantListening || token !== sessionToken) return;
 
         let interimTranscript = '';
         for (let i = event.resultIndex; i < event.results.length; i++) {
@@ -139,7 +126,6 @@
 
       rec.onerror = (event) => {
         if (token !== sessionToken) return;
-        isStarting = false;
         lastError = event.error || '';
 
         if (lastError === 'not-allowed' || lastError === 'service-not-allowed') {
@@ -149,7 +135,7 @@
           stopSession(false);
           showMsg('لا يوجد ميكروفون متاح على الجهاز', true);
         } else if (lastError === 'no-speech' || lastError === 'aborted') {
-          // تجاهل الأخطاء العادية أثناء الصمت أو الإيقاف
+          // تجاهل الأخطاء العادية أثناء الصمت أو تبديل الجلسة
         } else if (!wantListening) {
           showMsg('حدثت مشكلة أثناء التسجيل الصوتي', true);
         }
@@ -157,7 +143,6 @@
 
       rec.onend = () => {
         if (token !== sessionToken) return;
-        isStarting = false;
 
         if (!wantListening || manualStopping) {
           manualStopping = false;
@@ -170,7 +155,7 @@
           return;
         }
 
-        if (avoidAutoRestart) {
+        if (isAppleWebKit) {
           wantListening = false;
           setListeningUI(false);
           return;
@@ -189,7 +174,6 @@
         rec.start();
         setListeningUI(true);
       } catch (err) {
-        isStarting = false;
         if (token !== sessionToken) return;
         stopSession(false);
         showMsg('تعذر تشغيل المايك، جرّب الضغط مرة أخرى', true);
@@ -204,13 +188,14 @@
   }
 
   micBtn.addEventListener('click', () => {
-    if (wantListening || isStarting) {
+    if (wantListening) {
       stopSession(true);
       return;
     }
 
+    // حفظ ما كُتب قبل هذه الجلسة وإعادة ضبط الجمل الجديدة
     baseText = msgBox.value.trim();
     finalTranscript = '';
-    startSession(avoidAutoRestart ? 400 : 120);
+    startSession(isAppleWebKit ? 500 : 120);
   });
 })();
