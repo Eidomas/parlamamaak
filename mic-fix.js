@@ -38,13 +38,18 @@
   let baseText = '';
   let finalTranscript = '';
   let restartTimer = null;
+  let stuckTimer = null;
   let lastError = '';
   let sessionToken = 0;
 
-  function clearRestartTimer() {
+  function clearTimers() {
     if (restartTimer) {
       clearTimeout(restartTimer);
       restartTimer = null;
+    }
+    if (stuckTimer) {
+      clearTimeout(stuckTimer);
+      stuckTimer = null;
     }
   }
 
@@ -55,7 +60,7 @@
     setHint(active ? 'جاري الاستماع... اتكلم أو اضغط للإيقاف' : 'اضغط وابدأ تكلم');
   }
 
-  function releaseRecognizer(rec) {
+  function stopRecognizerSoft(rec) {
     if (!rec) return;
     rec.onstart = null;
     rec.onaudiostart = null;
@@ -64,11 +69,7 @@
     rec.onerror = null;
     rec.onend = null;
     try {
-      if (typeof rec.abort === 'function' && isAppleWebKit) {
-        rec.abort();
-      } else if (typeof rec.stop === 'function') {
-        rec.stop();
-      }
+      if (typeof rec.stop === 'function') rec.stop();
     } catch (e) {}
   }
 
@@ -76,28 +77,45 @@
     sessionToken += 1;
     wantListening = false;
     manualStopping = Boolean(byUser);
-    clearRestartTimer();
+    clearTimers();
     setListeningUI(false);
 
     const current = recognition;
     recognition = null;
-    releaseRecognizer(current);
+    stopRecognizerSoft(current);
   }
 
-  function startSession(delayMs = 0) {
-    clearRestartTimer();
+  function armStuckGuard(token, hadAnyResultRef) {
+    if (stuckTimer) {
+      clearTimeout(stuckTimer);
+      stuckTimer = null;
+    }
+    if (!isAppleWebKit || !wantListening || token !== sessionToken) return;
+
+    // لو بعد ضغطة إعادة التشغيل على iOS عدّت 7 ثواني ومفيش أي استجابة، نعيد بناء الجلسة مرة واحدة
+    stuckTimer = setTimeout(() => {
+      if (!wantListening || token !== sessionToken) return;
+      if (!hadAnyResultRef.value) {
+        startSession(250, true);
+      }
+    }, 7000);
+  }
+
+  function startSession(delayMs = 0, isAutoRecovery = false) {
+    clearTimers();
     sessionToken += 1;
     const token = sessionToken;
     wantListening = true;
     manualStopping = false;
     lastError = '';
+    const hadAnyResultRef = { value: false };
 
     const run = () => {
       if (!wantListening || token !== sessionToken) return;
 
       const prev = recognition;
       recognition = null;
-      releaseRecognizer(prev);
+      stopRecognizerSoft(prev);
 
       const rec = new SpeechRecognition();
       rec.lang = 'ar-EG';
@@ -108,10 +126,16 @@
       rec.onstart = () => {
         if (!wantListening || token !== sessionToken) return;
         setListeningUI(true);
+        armStuckGuard(token, hadAnyResultRef);
       };
 
       rec.onresult = (event) => {
         if (!wantListening || token !== sessionToken) return;
+        hadAnyResultRef.value = true;
+        if (stuckTimer) {
+          clearTimeout(stuckTimer);
+          stuckTimer = null;
+        }
 
         let interimTranscript = '';
         for (let i = event.resultIndex; i < event.results.length; i++) {
@@ -140,18 +164,22 @@
           stopSession(false);
           showMsg('لا يوجد ميكروفون متاح على الجهاز', true);
         } else if (lastError === 'no-speech' || lastError === 'aborted') {
-          // أخطاء عادية عند السكات أو قفل الجلسة
-        } else if (!wantListening) {
+          // طبيعي عند السكات أو إغلاق الجلسة
+        } else if (!wantListening && !isAutoRecovery) {
           showMsg('حدثت مشكلة أثناء التسجيل الصوتي', true);
         }
       };
 
       rec.onend = () => {
         if (token !== sessionToken) return;
+        if (stuckTimer) {
+          clearTimeout(stuckTimer);
+          stuckTimer = null;
+        }
 
         const stale = recognition;
         recognition = null;
-        releaseRecognizer(stale);
+        stopRecognizerSoft(stale);
 
         if (!wantListening || manualStopping) {
           manualStopping = false;
@@ -165,7 +193,7 @@
         }
 
         if (isAppleWebKit) {
-          // على iOS نوقف الحالة بهدوء عند انتهاء الجلسة عشان إعادة الفتح تبدأ نظيفة من غير تعليق
+          // على iOS نرجع الزر لوضعه الطبيعي بعد ما الجلسة تقفل عشان الضغطة الجاية تبدأ جلسة نظيفة
           wantListening = false;
           setListeningUI(false);
           return;
@@ -173,7 +201,7 @@
 
         restartTimer = setTimeout(() => {
           if (wantListening && token === sessionToken) {
-            startSession(0);
+            startSession(0, false);
           }
         }, 350);
       };
@@ -183,8 +211,17 @@
       try {
         rec.start();
         setListeningUI(true);
+        armStuckGuard(token, hadAnyResultRef);
       } catch (err) {
         if (token !== sessionToken) return;
+        if (isAppleWebKit && !isAutoRecovery) {
+          restartTimer = setTimeout(() => {
+            if (wantListening && token === sessionToken) {
+              startSession(0, true);
+            }
+          }, 400);
+          return;
+        }
         stopSession(false);
         showMsg('تعذر تشغيل المايك، جرّب الضغط مرة أخرى', true);
       }
@@ -205,6 +242,6 @@
 
     baseText = msgBox.value.trim();
     finalTranscript = '';
-    startSession(isAppleWebKit ? 750 : 120);
+    startSession(isAppleWebKit ? 400 : 120, false);
   });
 })();
