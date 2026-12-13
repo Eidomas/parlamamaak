@@ -473,19 +473,18 @@ const $ = id => document.getElementById(id);
 
   const vp = document.querySelector('meta[name="viewport"]');
   if (!vp) return;
-  const baseContent = vp.getAttribute('content') || 'width=device-width, initial-scale=1, viewport-fit=cover';
+  const baseContent = 'width=device-width, initial-scale=1, viewport-fit=cover';
 
   document.addEventListener('focusout', e => {
     const t = e.target;
     if (!t || !/INPUT|TEXTAREA|SELECT/.test(t.tagName)) return;
     setTimeout(() => {
-      vp.setAttribute('content', `${baseContent}, maximum-scale=1`);
-      requestAnimationFrame(() => {
-        setTimeout(() => {
-          vp.setAttribute('content', `${baseContent}, maximum-scale=5`);
-        }, 120);
-      });
-    }, 80);
+      vp.setAttribute('content', `${baseContent}, maximum-scale=1, user-scalable=no`);
+      window.scrollTo(0, 0);
+      setTimeout(() => {
+        vp.setAttribute('content', `${baseContent}, maximum-scale=5`);
+      }, 260);
+    }, 100);
   });
 })();
 const mic = $('mic'), msg = $('msg'), hint = $('hint'), toast = $('toast');
