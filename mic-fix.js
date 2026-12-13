@@ -36,13 +36,18 @@
   let isListening = false;
   let baseText = '';
   let finalTranscript = '';
-  let startTimer = null;
+  let restartTimer = null;
+  let silentStartTimer = null;
   let genId = 0;
 
-  function clearStartTimer() {
-    if (startTimer) {
-      clearTimeout(startTimer);
-      startTimer = null;
+  function clearTimers() {
+    if (restartTimer) {
+      clearTimeout(restartTimer);
+      restartTimer = null;
+    }
+    if (silentStartTimer) {
+      clearTimeout(silentStartTimer);
+      silentStartTimer = null;
     }
   }
 
@@ -54,7 +59,7 @@
     setHint(listening ? 'جاري الاستماع... اتكلم أو اضغط للإيقاف' : 'اضغط وابدأ تكلم');
   }
 
-  function releaseSession(rec) {
+  function cleanupInstance(rec) {
     if (!rec) return;
     rec.onstart = null;
     rec.onaudiostart = null;
@@ -69,21 +74,21 @@
     } catch (e) {}
   }
 
-  function hardStop() {
+  function stopNow() {
     genId += 1;
-    clearStartTimer();
+    clearTimers();
     const old = activeRecognition;
     activeRecognition = null;
-    releaseSession(old);
+    cleanupInstance(old);
     setUI(false);
   }
 
-  function launchInstance(myGen) {
+  function createAndStart(myGen, allowSilentRetry = true) {
     if (myGen !== genId) return;
 
     const prev = activeRecognition;
     activeRecognition = null;
-    releaseSession(prev);
+    cleanupInstance(prev);
 
     const rec = new SpeechRecognition();
     rec.lang = 'ar-EG';
@@ -91,15 +96,43 @@
     rec.interimResults = true;
     rec.maxAlternatives = 1;
 
+    let receivedAnyEvent = false;
     let hadFatalError = false;
+
+    const markActivity = () => {
+      receivedAnyEvent = true;
+      if (silentStartTimer) {
+        clearTimeout(silentStartTimer);
+        silentStartTimer = null;
+      }
+    };
 
     rec.onstart = () => {
       if (myGen !== genId) return;
       setUI(true);
+
+      // على iOS أحيانًا يبدأ rec بدون التقاط صوت بعد جلسة سابقة؛ نعيد إنشاءه مرة واحدة لو لم يلتقط أي صوت خلال 3.5 ثانية
+      if (isAppleWebKit && allowSilentRetry) {
+        silentStartTimer = setTimeout(() => {
+          if (myGen !== genId || !isListening || receivedAnyEvent) return;
+          createAndStart(myGen, false);
+        }, 3500);
+      }
+    };
+
+    rec.onspeechstart = () => {
+      if (myGen !== genId) return;
+      markActivity();
+    };
+
+    rec.onaudiostart = () => {
+      if (myGen !== genId) return;
+      markActivity();
     };
 
     rec.onresult = (event) => {
       if (myGen !== genId) return;
+      markActivity();
 
       let interim = '';
       for (let i = event.resultIndex; i < event.results.length; i++) {
@@ -125,7 +158,7 @@
       }
 
       hadFatalError = true;
-      hardStop();
+      stopNow();
 
       if (err === 'not-allowed' || err === 'service-not-allowed') {
         showMsg('اسمح بالوصول للميكروفون من إعدادات المتصفح', true);
@@ -138,18 +171,22 @@
 
     rec.onend = () => {
       if (myGen !== genId) return;
+      if (silentStartTimer) {
+        clearTimeout(silentStartTimer);
+        silentStartTimer = null;
+      }
 
       activeRecognition = null;
-      releaseSession(rec);
+      cleanupInstance(rec);
 
       if (hadFatalError || isAppleWebKit) {
         setUI(false);
         return;
       }
 
-      startTimer = setTimeout(() => {
+      restartTimer = setTimeout(() => {
         if (myGen === genId) {
-          launchInstance(myGen);
+          createAndStart(myGen, true);
         }
       }, 300);
     };
@@ -161,14 +198,14 @@
       setUI(true);
     } catch (e) {
       if (myGen !== genId) return;
-      hardStop();
+      stopNow();
       showMsg('تعذر تشغيل المايك، جرّب الضغط مرة أخرى', true);
     }
   }
 
   micBtn.addEventListener('click', () => {
-    if (isListening || startTimer) {
-      hardStop();
+    if (isListening || restartTimer) {
+      stopNow();
       return;
     }
 
@@ -176,14 +213,9 @@
     const myGen = genId;
     baseText = msgBox.value.trim();
     finalTranscript = '';
+    clearTimers();
 
-    const old = activeRecognition;
-    activeRecognition = null;
-    releaseSession(old);
-    setUI(true);
-
-    startTimer = setTimeout(() => {
-      launchInstance(myGen);
-    }, isAppleWebKit ? 300 : 100);
+    // نبدأ مباشرة داخل النقرة على iOS ليحتفظ Safari بصلاحية التفاعل المباشر للمستخدم
+    createAndStart(myGen, true);
   });
 })();
