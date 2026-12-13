@@ -64,7 +64,11 @@
     rec.onerror = null;
     rec.onend = null;
     try {
-      if (typeof rec.stop === 'function') rec.stop();
+      if (typeof rec.abort === 'function' && isAppleWebKit) {
+        rec.abort();
+      } else if (typeof rec.stop === 'function') {
+        rec.stop();
+      }
     } catch (e) {}
   }
 
@@ -136,7 +140,7 @@
           stopSession(false);
           showMsg('لا يوجد ميكروفون متاح على الجهاز', true);
         } else if (lastError === 'no-speech' || lastError === 'aborted') {
-          // أخطاء عادية أثناء الصمت أو انتهاء الجلسة
+          // أخطاء عادية عند السكات أو قفل الجلسة
         } else if (!wantListening) {
           showMsg('حدثت مشكلة أثناء التسجيل الصوتي', true);
         }
@@ -144,6 +148,10 @@
 
       rec.onend = () => {
         if (token !== sessionToken) return;
+
+        const stale = recognition;
+        recognition = null;
+        releaseRecognizer(stale);
 
         if (!wantListening || manualStopping) {
           manualStopping = false;
@@ -157,6 +165,7 @@
         }
 
         if (isAppleWebKit) {
+          // على iOS نوقف الحالة بهدوء عند انتهاء الجلسة عشان إعادة الفتح تبدأ نظيفة من غير تعليق
           wantListening = false;
           setListeningUI(false);
           return;
@@ -196,6 +205,6 @@
 
     baseText = msgBox.value.trim();
     finalTranscript = '';
-    startSession(isAppleWebKit ? 600 : 120);
+    startSession(isAppleWebKit ? 750 : 120);
   });
 })();
