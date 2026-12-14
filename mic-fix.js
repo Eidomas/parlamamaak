@@ -126,7 +126,6 @@
         const transcript = String(data.text || '').trim();
         if (transcript) {
           const currentVal = msgBox.value.trim();
-          // منع تكرار نفس الجملة لو كانت موجودة بالفعل في آخر النص
           if (!currentVal.endsWith(transcript)) {
             msgBox.value = [currentVal, transcript].filter(Boolean).join(' ');
           }
@@ -266,7 +265,7 @@
     return;
   }
 
-  // ===== أندرويد / كمبيوتر / متصفحات أخرى: SpeechRecognition مع منع التكرار =====
+  // ===== أندرويد / كمبيوتر / متصفحات أخرى: SpeechRecognition بدون تكرار =====
   if (!SpeechRecognition) {
     setHint('المتصفح لا يدعم الإملاء الصوتي، يمكنك كتابة شكواك مباشرة');
     micBtn.addEventListener('click', () => {
@@ -284,8 +283,7 @@
   let activeRecognition = null;
   let isListening = false;
   let baseText = '';
-  let sessionFinal = '';
-  let lastFinalChunk = '';
+  let finalChunks = [];
   let restartTimer = null;
   let genId = 0;
 
@@ -325,8 +323,12 @@
     const old = activeRecognition;
     activeRecognition = null;
     detachInstance(old);
-    lastFinalChunk = '';
+    finalChunks = [];
     setUI(false);
+  }
+
+  function normalizeSpace(str) {
+    return String(str || '').replace(/\s+/g, ' ').trim();
   }
 
   function launchSession(myGen, delayMs = 0) {
@@ -341,9 +343,8 @@
       activeRecognition = null;
       detachInstance(prev);
 
-      baseText = msgBox.value.trim();
-      sessionFinal = '';
-      lastFinalChunk = '';
+      baseText = normalizeSpace(msgBox.value);
+      finalChunks = [];
 
       const rec = new SpeechRecognition();
       rec.lang = 'ar-EG';
@@ -363,30 +364,34 @@
         if (myGen !== genId) return;
 
         let interim = '';
-        let newlyFinal = '';
+        let gotNewFinal = false;
 
         for (let i = event.resultIndex; i < event.results.length; i++) {
-          const chunk = event.results[i][0].transcript.trim();
+          const res = event.results[i];
+          const chunk = normalizeSpace(res[0] && res[0].transcript);
           if (!chunk) continue;
-          if (event.results[i].isFinal) {
-            // تجاهل نفس الجملة لو تكررت فوريًا
-            if (chunk === lastFinalChunk) continue;
-            lastFinalChunk = chunk;
-            newlyFinal = newlyFinal ? `${newlyFinal} ${chunk}` : chunk;
+
+          if (res.isFinal) {
+            const combinedSoFar = normalizeSpace([baseText, ...finalChunks].join(' '));
+            const lastAdded = finalChunks.length ? finalChunks[finalChunks.length - 1] : '';
+            if (chunk !== lastAdded && !combinedSoFar.endsWith(chunk)) {
+              finalChunks.push(chunk);
+              gotNewFinal = true;
+            }
           } else {
-            interim = interim ? `${interim} ${chunk}` : chunk;
+            interim = chunk;
           }
         }
 
-        if (newlyFinal) {
-          sessionFinal = sessionFinal ? `${sessionFinal} ${newlyFinal}` : newlyFinal;
-          if (isAppleWebKit) {
-            gotFinalOnIOS = true;
-          }
+        if (gotNewFinal && isAppleWebKit) {
+          gotFinalOnIOS = true;
         }
 
-        const spoken = [sessionFinal, interim].filter(Boolean).join(' ').trim();
-        msgBox.value = [baseText, spoken].filter(Boolean).join(' ');
+        const finalPart = normalizeSpace(finalChunks.join(' '));
+        const cleanInterim =
+          interim && interim !== finalPart && !finalPart.endsWith(interim) ? interim : '';
+
+        msgBox.value = normalizeSpace([baseText, finalPart, cleanInterim].filter(Boolean).join(' '));
 
         if (isAppleWebKit && gotFinalOnIOS && isListening) {
           const currentRec = rec;
