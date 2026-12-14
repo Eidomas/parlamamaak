@@ -23,7 +23,7 @@
   // ===== الآيفون / الآيباد فقط: تسجيل صوتي + تحويل عبر Groq من خلال Apps Script =====
   const GROQ_GAS_URL = "https://script.google.com/macros/s/AKfycbwBIAaIpVKO-itgZHwTKu7fSMfqEE3cmyONTcYr_oGqb2AmJZaO4v4OaVUIErUT2RE/exec";
   const GROQ_GAS_TOKEN = "PARLAMANAK_CLUB_2026";
-  const MAX_RECORD_MS = 60000; // 60 ثانية كحد أقصى لتقليل الاستهلاك وسرعة الرفع
+  const MAX_RECORD_MS = 60000;
 
   const uaText = navigator.userAgent || '';
   const isIOSDevice =
@@ -125,7 +125,11 @@
 
         const transcript = String(data.text || '').trim();
         if (transcript) {
-          msgBox.value = [msgBox.value.trim(), transcript].filter(Boolean).join(' ');
+          const currentVal = msgBox.value.trim();
+          // منع تكرار نفس الجملة لو كانت موجودة بالفعل في آخر النص
+          if (!currentVal.endsWith(transcript)) {
+            msgBox.value = [currentVal, transcript].filter(Boolean).join(' ');
+          }
           nextNote = 'راجع الكلام وبعدين دوس إرسال';
         } else {
           nextNote = 'لم يتضح الصوت، جرّب التسجيل مرة أخرى';
@@ -262,7 +266,7 @@
     return;
   }
 
-  // ===== أندرويد / كمبيوتر / متصفحات أخرى: SpeechRecognition الأصلي كما هو =====
+  // ===== أندرويد / كمبيوتر / متصفحات أخرى: SpeechRecognition مع منع التكرار =====
   if (!SpeechRecognition) {
     setHint('المتصفح لا يدعم الإملاء الصوتي، يمكنك كتابة شكواك مباشرة');
     micBtn.addEventListener('click', () => {
@@ -281,6 +285,7 @@
   let isListening = false;
   let baseText = '';
   let sessionFinal = '';
+  let lastFinalChunk = '';
   let restartTimer = null;
   let genId = 0;
 
@@ -320,6 +325,7 @@
     const old = activeRecognition;
     activeRecognition = null;
     detachInstance(old);
+    lastFinalChunk = '';
     setUI(false);
   }
 
@@ -337,6 +343,7 @@
 
       baseText = msgBox.value.trim();
       sessionFinal = '';
+      lastFinalChunk = '';
 
       const rec = new SpeechRecognition();
       rec.lang = 'ar-EG';
@@ -362,6 +369,9 @@
           const chunk = event.results[i][0].transcript.trim();
           if (!chunk) continue;
           if (event.results[i].isFinal) {
+            // تجاهل نفس الجملة لو تكررت فوريًا
+            if (chunk === lastFinalChunk) continue;
+            lastFinalChunk = chunk;
             newlyFinal = newlyFinal ? `${newlyFinal} ${chunk}` : chunk;
           } else {
             interim = interim ? `${interim} ${chunk}` : chunk;
