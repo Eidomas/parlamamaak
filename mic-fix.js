@@ -20,7 +20,6 @@
     }
   }
 
-  // ===== الآيفون / الآيباد فقط: تسجيل صوتي + تحويل عبر Groq من خلال Apps Script =====
   const GROQ_GAS_URL = "https://script.google.com/macros/s/AKfycbwBIAaIpVKO-itgZHwTKu7fSMfqEE3cmyONTcYr_oGqb2AmJZaO4v4OaVUIErUT2RE/exec";
   const GROQ_GAS_TOKEN = "PARLAMANAK_CLUB_2026";
   const MAX_RECORD_MS = 60000;
@@ -265,7 +264,6 @@
     return;
   }
 
-  // ===== أندرويد / كمبيوتر / متصفحات أخرى: SpeechRecognition بدون تكرار =====
   if (!SpeechRecognition) {
     setHint('المتصفح لا يدعم الإملاء الصوتي، يمكنك كتابة شكواك مباشرة');
     micBtn.addEventListener('click', () => {
@@ -348,12 +346,11 @@
 
       const rec = new SpeechRecognition();
       rec.lang = 'ar-EG';
-      rec.continuous = !isAppleWebKit;
+      rec.continuous = false;
       rec.interimResults = true;
       rec.maxAlternatives = 1;
 
       let fatalError = false;
-      let gotFinalOnIOS = false;
 
       rec.onstart = () => {
         if (myGen !== genId) return;
@@ -364,7 +361,6 @@
         if (myGen !== genId) return;
 
         let interim = '';
-        let gotNewFinal = false;
 
         for (let i = event.resultIndex; i < event.results.length; i++) {
           const res = event.results[i];
@@ -376,15 +372,10 @@
             const lastAdded = finalChunks.length ? finalChunks[finalChunks.length - 1] : '';
             if (chunk !== lastAdded && !combinedSoFar.endsWith(chunk)) {
               finalChunks.push(chunk);
-              gotNewFinal = true;
             }
           } else {
             interim = chunk;
           }
-        }
-
-        if (gotNewFinal && isAppleWebKit) {
-          gotFinalOnIOS = true;
         }
 
         const finalPart = normalizeSpace(finalChunks.join(' '));
@@ -392,13 +383,6 @@
           interim && interim !== finalPart && !finalPart.endsWith(interim) ? interim : '';
 
         msgBox.value = normalizeSpace([baseText, finalPart, cleanInterim].filter(Boolean).join(' '));
-
-        if (isAppleWebKit && gotFinalOnIOS && isListening) {
-          const currentRec = rec;
-          activeRecognition = null;
-          detachInstance(currentRec);
-          launchSession(myGen, 750);
-        }
       };
 
       rec.onerror = (event) => {
@@ -436,7 +420,7 @@
           if (myGen === genId && isListening) {
             launchSession(myGen, 0);
           }
-        }, 300);
+        }, 450);
       };
 
       activeRecognition = rec;
@@ -467,6 +451,6 @@
     genId += 1;
     const myGen = genId;
     setUI(true);
-    launchSession(myGen, isAppleWebKit ? 150 : 50);
+    launchSession(myGen, isAppleWebKit ? 150 : 80);
   });
 })();
